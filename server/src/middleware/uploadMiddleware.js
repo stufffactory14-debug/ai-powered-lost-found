@@ -3,8 +3,6 @@ const multer = require("multer");
 const allowedMimeTypes = new Set([
   "image/jpeg",
   "image/png",
-  "image/webp",
-  "image/gif",
 ]);
 
 const upload = multer({

@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 process.env.SEMANTIC_SEARCH_MAX_DISTANCE = "0.75";
 
 const mockedItems = new Map();
+let lastFilter;
 const controllerPath = require.resolve("../src/controllers/itemController");
 const itemPath = require.resolve("../src/models/Item");
 const geminiPath = require.resolve("../src/config/gemini");
@@ -12,7 +13,10 @@ const embeddingServicePath = require.resolve("../src/services/itemEmbeddingServi
 
 const Item = {
   find: (filter) => ({
-    populate: async () => [...filter._id.$in].map((id) => mockedItems.get(id)).filter(Boolean),
+    populate: async () => {
+      lastFilter = filter;
+      return [...filter._id.$in].map((id) => mockedItems.get(id)).filter((item) => item && item.status === filter.status);
+    },
   }),
 };
 let distances = [];
@@ -28,8 +32,8 @@ require.cache[chromaPath] = {
 require.cache[cloudinaryPath] = { id: cloudinaryPath, filename: cloudinaryPath, loaded: true, exports: { cloudinary: {}, isCloudinaryConfigured: () => false } };
 require.cache[embeddingServicePath] = { id: embeddingServicePath, filename: embeddingServicePath, loaded: true, exports: { indexItemText: async () => {} } };
 
-mockedItems.set("near", { _id: "near", title: "Near result", toObject() { return { _id: "near", title: this.title }; } });
-mockedItems.set("far", { _id: "far", title: "Far result", toObject() { return { _id: "far", title: this.title }; } });
+mockedItems.set("near", { _id: "near", title: "Near result", status: "ACTIVE", toObject() { return { _id: "near", title: this.title, status: this.status }; } });
+mockedItems.set("far", { _id: "far", title: "Far result", status: "ACTIVE", toObject() { return { _id: "far", title: this.title, status: this.status }; } });
 
 const { searchItems } = require(controllerPath);
 
@@ -56,6 +60,12 @@ async function callSearch() {
   response = await callSearch();
   assert.deepEqual(response.body.items.map((item) => item._id), ["near", "far"]);
   assert.deepEqual(response.body.items.map((item) => item.distance), [0.2, 0.4]);
+
+  mockedItems.get("near").status = "RESOLVED";
+  response = await callSearch();
+  assert.equal(lastFilter.status, "ACTIVE");
+  assert.deepEqual(response.body.items.map((item) => item._id), ["far"]);
+  assert.deepEqual(response.body.items.map((item) => item.distance), [0.4]);
 
   console.log("Semantic search distance filtering and ranking checks passed.");
 })().catch((error) => {

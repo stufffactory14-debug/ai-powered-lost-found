@@ -353,7 +353,7 @@ async function searchItems(req, res) {
       return res.status(200).json({ success: true, items: [] });
     }
 
-    const items = await Item.find({ _id: { $in: matchingIds } }).populate(safeUserPopulate());
+    const items = await Item.find({ _id: { $in: matchingIds }, status: "ACTIVE" }).populate(safeUserPopulate());
     const itemsById = new Map(items.map((item) => [item._id.toString(), item]));
     const rankedItems = matchingIds
       .map((id, index) => {

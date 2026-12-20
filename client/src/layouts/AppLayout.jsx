@@ -14,8 +14,9 @@ const navigation = [
   { label: "Profile", to: "/profile" },
 ];
 
-function linkIsActive(to, pathname) {
-  return to.split("?")[0] === pathname;
+function linkIsActive(to, location) {
+  const [pathname, query] = to.split("?");
+  return pathname === location.pathname && (!query || new URLSearchParams(query).get("type") === new URLSearchParams(location.search).get("type"));
 }
 
 function AppLayout() {
@@ -48,7 +49,7 @@ function AppLayout() {
         <nav aria-label="Application navigation" className="flex-1 space-y-1 overflow-y-auto px-4 py-6">
           {navigation.map((item) => (
             <NavLink
-              className={() => `block rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${linkIsActive(item.to, location.pathname) ? "bg-indigo-500 text-white shadow-sm" : "text-slate-300 hover:bg-white/10 hover:text-white"}`}
+              className={() => `block rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${linkIsActive(item.to, location) ? "bg-indigo-500 text-white shadow-sm" : "text-slate-300 hover:bg-white/10 hover:text-white"}`}
               key={item.to}
               onClick={() => setIsOpen(false)}
               to={item.to}

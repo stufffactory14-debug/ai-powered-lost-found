@@ -58,6 +58,12 @@ function Navigation() {
   );
 }
 
+function PostItemRoute() {
+  const location = useLocation();
+  const reportType = new URLSearchParams(location.search).get("type") === "FOUND" ? "FOUND" : "LOST";
+  return <PostItemPage key={reportType} />;
+}
+
 function App() {
   return (
     <BrowserRouter>
@@ -70,7 +76,7 @@ function App() {
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/browse" element={<BrowsePage />} />
           <Route path="/items/:id" element={<ItemDetailsPage />} />
-          <Route path="/post-item" element={<PostItemPage />} />
+          <Route path="/post-item" element={<PostItemRoute />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/find-match" element={<Navigate replace to="/search?tab=image" />} />
           <Route path="/my-items" element={<MyItemsPage />} />

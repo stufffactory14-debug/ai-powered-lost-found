@@ -75,7 +75,9 @@ function ItemDetailsPage() {
 
       {canClaim && !claimSubmitted && <section className="mt-6 rounded-2xl border border-indigo-100 bg-white p-6 shadow-sm" aria-labelledby="claim-heading">
         <h2 className="text-xl font-semibold text-slate-900" id="claim-heading">Submit a Claim</h2>
-        <p className="mt-2 text-sm text-slate-600">Answer the owner’s verification question to help them review your claim.</p>
+        {typeof item.verificationQuestion === "string" && item.verificationQuestion.trim()
+          ? <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">Owner’s verification question</p><p className="mt-2 text-sm text-slate-800">{item.verificationQuestion}</p></div>
+          : <p className="mt-2 text-sm text-slate-600">No custom question was provided. Describe a detail that helps the finder verify this item is yours.</p>}
         <form className="mt-5" onSubmit={submitClaim}>
           <label className="block text-sm font-medium text-slate-700" htmlFor="verification-answer">Verification answer</label>
           <textarea className="mt-2 min-h-28 w-full rounded-lg border border-slate-300 px-3 py-3 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200" disabled={submittingClaim} id="verification-answer" maxLength={500} onChange={(event) => setAnswer(event.target.value)} placeholder="Enter your answer" required value={answer} />
