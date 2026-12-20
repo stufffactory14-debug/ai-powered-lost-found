@@ -1,9 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import AuthContext from "./authContext";
 import { getStoredAuth, removeStoredAuth, saveStoredAuth } from "../utils/authStorage";
 
 export function AuthProvider({ children }) {
   const [auth, setAuth] = useState(getStoredAuth);
+
+  useEffect(() => {
+    const clearExpiredSession = () => setAuth({ token: null, user: null });
+    window.addEventListener("auth:expired", clearExpiredSession);
+    return () => window.removeEventListener("auth:expired", clearExpiredSession);
+  }, []);
 
   function signIn(token, user) {
     saveStoredAuth(token, user);

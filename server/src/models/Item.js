@@ -46,6 +46,46 @@ const itemSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    textIndexStatus: {
+      type: String,
+      enum: ["PENDING", "SUCCEEDED", "FAILED"],
+      default: "PENDING",
+    },
+    textIndexAttempts: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    textIndexedAt: {
+      type: Date,
+    },
+    textIndexLastAttemptAt: {
+      type: Date,
+    },
+    textIndexLastErrorCode: {
+      type: String,
+      select: false,
+    },
+    imageIndexStatus: {
+      type: String,
+      enum: ["NOT_APPLICABLE", "PENDING", "SUCCEEDED", "FAILED"],
+      default: "NOT_APPLICABLE",
+    },
+    imageIndexAttempts: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    imageIndexedAt: {
+      type: Date,
+    },
+    imageIndexLastAttemptAt: {
+      type: Date,
+    },
+    imageIndexLastErrorCode: {
+      type: String,
+      select: false,
+    },
   },
   { timestamps: true },
 );

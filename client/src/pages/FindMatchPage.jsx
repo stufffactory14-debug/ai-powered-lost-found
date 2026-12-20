@@ -1,6 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import useAuth from "../context/useAuth";
 import api from "../lib/axios";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -50,9 +48,7 @@ function MatchCard({ item }) {
   );
 }
 
-function FindMatchPage() {
-  const { logout } = useAuth();
-  const navigate = useNavigate();
+function FindMatchPage({ ItemCard = MatchCard }) {
   const fileInputRef = useRef(null);
   const [image, setImage] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
@@ -125,11 +121,6 @@ function FindMatchPage() {
       if (!Array.isArray(responseItems)) throw new Error("Unexpected image search response");
       setItems(responseItems);
     } catch (requestError) {
-      if (requestError.response?.status === 401) {
-        logout();
-        navigate("/login", { replace: true });
-        return;
-      }
       setItems([]);
       setError(requestError.response?.data?.message || "Image search is unavailable right now. Please try again.");
     } finally {
@@ -138,15 +129,15 @@ function FindMatchPage() {
   }
 
   return (
-    <main className="mx-auto min-h-screen max-w-5xl px-6 py-10">
-      <section className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
-        <h1 className="text-3xl font-bold tracking-tight text-slate-900">Find a match</h1>
+    <div className="mt-6">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
+        <h2 className="text-xl font-bold tracking-tight text-slate-900">Find a match by image</h2>
         <p className="mt-2 text-slate-600">Upload a photo to find visually similar lost or found items.</p>
         <form className="mt-6" onSubmit={handleSubmit}>
           <label className="block text-sm font-medium text-slate-700" htmlFor="match-image">Image</label>
           <input
             accept="image/jpeg,image/png"
-            className="mt-2 block w-full text-sm text-slate-600"
+            className="mt-2 block w-full rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-600 file:mr-4 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-4 file:py-2 file:font-semibold file:text-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             id="match-image"
             onChange={handleImageChange}
             ref={fileInputRef}
@@ -156,7 +147,7 @@ function FindMatchPage() {
 
           {previewUrl && (
             <div className="mt-5 max-w-md">
-              <img alt="Selected image preview" className="max-h-80 w-full rounded-lg object-contain" src={previewUrl} />
+              <img alt="Selected image preview" className="h-48 w-full rounded-xl border border-slate-200 bg-slate-50 object-contain" src={previewUrl} />
               <button className="mt-3 rounded border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700" onClick={removeImage} type="button">
                 Remove image
               </button>
@@ -164,7 +155,7 @@ function FindMatchPage() {
           )}
 
           {error && <p className="mt-4 rounded bg-red-50 p-3 text-sm text-red-700" role="alert">{error}</p>}
-          <button className="mt-6 rounded bg-slate-900 px-5 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-60" disabled={isLoading || !image} type="submit">
+          <button className="mt-6 rounded-xl bg-indigo-600 px-6 py-3 font-semibold text-white hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300" disabled={isLoading || !image} type="submit">
             {isLoading ? "Finding matches..." : "Find matches"}
           </button>
         </form>
@@ -176,10 +167,10 @@ function FindMatchPage() {
       )}
       {!isLoading && items.length > 0 && (
         <section aria-label="Possible image matches" className="mt-8 grid gap-5 md:grid-cols-2">
-          {items.map((item, index) => <MatchCard item={item} key={item?._id || `image-match-${index}`} />)}
+          {items.map((item, index) => <ItemCard item={item} key={item?._id || `image-match-${index}`} />)}
         </section>
       )}
-    </main>
+    </div>
   );
 }
 

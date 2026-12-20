@@ -2,11 +2,8 @@ const mongoose = require("mongoose");
 const Item = require("../models/Item");
 const Claim = require("../models/Claim");
 const { cloudinary, isCloudinaryConfigured } = require("../config/cloudinary");
-const { indexItemText } = require("../services/itemEmbeddingService");
-const {
-  ALLOWED_IMAGE_MIME_TYPES,
-  indexItemImage,
-} = require("../services/itemImageEmbeddingService");
+const { ALLOWED_IMAGE_MIME_TYPES } = require("../services/itemImageEmbeddingService");
+const { indexItem } = require("../services/itemIndexingService");
 const {
   ALLOWED_CATEGORIES,
   categorizeItem,
@@ -116,33 +113,35 @@ async function createItem(req, res) {
       verificationQuestion,
       imageUrl,
       userId: req.userId,
+      textIndexStatus: "PENDING",
+      imageIndexStatus: imageUrl ? "PENDING" : "NOT_APPLICABLE",
     });
 
+    let indexing;
     try {
-      await indexItemText(item);
+      indexing = await indexItem(item);
     } catch (indexingError) {
-      console.error("Item vector indexing failed:", indexingError.message);
-      return res.status(500).json({
-        success: false,
-        message: "Item was saved, but text indexing failed. Retry indexing for this item.",
-        itemId: item._id,
-      });
+      // MongoDB is already the source of truth. Keep the item and expose only
+      // a safe recovery message if status persistence itself fails.
+      console.error("Item indexing coordination failed:", indexingError.name || "Error");
+      indexing = {
+        text: { status: "FAILED", errorCode: "INDEXING_COORDINATION_FAILED" },
+        image: { status: imageUrl ? "FAILED" : "NOT_APPLICABLE", errorCode: "INDEXING_COORDINATION_FAILED" },
+      };
     }
 
-    if (item.imageUrl) {
-      try {
-        await indexItemImage(item);
-      } catch (imageIndexingError) {
-        console.error("Item image vector indexing failed:", imageIndexingError.message);
-        return res.status(500).json({
-          success: false,
-          message: "Item was saved and text indexed, but image indexing failed. Retry image indexing for this item.",
-          itemId: item._id,
-        });
-      }
-    }
+    const itemData = typeof item.toObject === "function" ? item.toObject() : { ...item };
+    delete itemData.textIndexLastErrorCode;
+    delete itemData.imageIndexLastErrorCode;
 
-    return res.status(201).json({ success: true, item });
+    return res.status(201).json({
+      success: true,
+      item: itemData,
+      indexing,
+      message: indexing.text.status === "SUCCEEDED" && indexing.image.status !== "FAILED"
+        ? "Item created successfully."
+        : "Item created successfully, but indexing requires recovery.",
+    });
   } catch (error) {
     console.error("Item creation failed:", error.message);
     return res.status(500).json({

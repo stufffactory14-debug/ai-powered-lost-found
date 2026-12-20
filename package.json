@@ -1,0 +1,10 @@
+{
+  "name": "ai-powered-lost-found",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently --kill-others --names chroma,server,client --prefix-colors cyan,green,magenta \"npm run chroma --prefix server\" \"npm run dev --prefix server\" \"npm run dev --prefix client -- --port 5173 --strictPort\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.5"
+  }
+}

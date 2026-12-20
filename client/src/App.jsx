@@ -1,7 +1,6 @@
-import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import useAuth from "./context/useAuth";
 import DashboardPage from "./pages/DashboardPage";
-import FindMatchPage from "./pages/FindMatchPage";
 import LoginPage from "./pages/LoginPage";
 import PostItemPage from "./pages/PostItemPage";
 import SignupPage from "./pages/SignupPage";
@@ -29,7 +28,7 @@ function Navigation() {
   const { isAuthenticated, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  if (isAuthenticated && ["/dashboard", "/browse", "/items/", "/post-item", "/find-match", "/my-items", "/my-claims", "/claims-received", "/profile"].some((path) => location.pathname.startsWith(path))) return null;
+  if (isAuthenticated && ["/dashboard", "/browse", "/items/", "/post-item", "/search", "/find-match", "/my-items", "/my-claims", "/claims-received", "/profile"].some((path) => location.pathname.startsWith(path))) return null;
 
   function handleLogout() {
     logout();
@@ -67,13 +66,13 @@ function App() {
         <Route path="/" element={<PlaceholderPage title="AI-Powered Lost & Found" description="Frontend foundation is running." />} />
         <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
         <Route path="/signup" element={<PublicRoute><SignupPage /></PublicRoute>} />
-        <Route path="/search" element={<SearchPage />} />
         <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/browse" element={<BrowsePage />} />
           <Route path="/items/:id" element={<ItemDetailsPage />} />
           <Route path="/post-item" element={<PostItemPage />} />
-          <Route path="/find-match" element={<FindMatchPage />} />
+          <Route path="/search" element={<SearchPage />} />
+          <Route path="/find-match" element={<Navigate replace to="/search?tab=image" />} />
           <Route path="/my-items" element={<MyItemsPage />} />
           <Route path="/my-claims" element={<MyClaimsPage />} />
           <Route path="/claims-received" element={<ClaimsPage />} />

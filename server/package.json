@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
+    "chroma": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-chroma.ps1",
     "test:gemini": "node scripts/test-gemini.js",
     "test:chroma": "node scripts/test-chroma.js",
     "verify:chroma:item": "node scripts/verify-chroma-item.js",
@@ -23,6 +24,9 @@
     "diagnose:item-vector-integrity": "node scripts/diagnose-image-vector-integrity-real.js",
     "backfill:item-image-embeddings": "node scripts/backfill-item-image-embeddings.js",
     "test:backfill:item-image-embeddings": "node scripts/test-backfill-item-image-embeddings.js",
+    "retry:item-indexing": "node scripts/retry-item-indexing.js",
+    "test:item-indexing": "node scripts/test-item-indexing.js",
+    "test:item-indexing-failure-response": "node scripts/test-item-indexing-failure-response.js",
     "test:claims": "node scripts/test-claims.js",
     "test:claim-review": "node scripts/test-claim-review.js",
     "test:item-lifecycle": "node scripts/test-item-lifecycle.js",

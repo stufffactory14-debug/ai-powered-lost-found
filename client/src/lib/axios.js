@@ -1,5 +1,5 @@
 import axios from "axios";
-import { getStoredAuth } from "../utils/authStorage.js";
+import { getStoredAuth, removeStoredAuth } from "../utils/authStorage.js";
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api",
@@ -10,9 +10,22 @@ api.interceptors.request.use((config) => {
 
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+    config.authToken = token;
   }
 
   return config;
+});
+
+api.interceptors.response.use((response) => response, (error) => {
+  const token = error.config?.authToken;
+  if (error.response?.status === 401 && token && getStoredAuth().token === token) {
+    removeStoredAuth();
+    window.dispatchEvent(new Event("auth:expired"));
+    if (window.location.pathname !== "/login") {
+      window.location.assign("/login");
+    }
+  }
+  return Promise.reject(error);
 });
 
 export default api;

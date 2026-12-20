@@ -53,13 +53,13 @@ function PostItemPage() {
     setIsLoading(true);
 
     try {
-      await api.post("/items", formData);
+      const response = await api.post("/items", formData);
       setForm(initialForm);
       setImage(null);
       if (imageInputRef.current) {
         imageInputRef.current.value = "";
       }
-      setSuccess("Item posted successfully.");
+      setSuccess(response.data?.message || "Item posted successfully.");
     } catch (requestError) {
       setError(requestError.response?.data?.message || "Unable to post item. Please try again.");
     } finally {
