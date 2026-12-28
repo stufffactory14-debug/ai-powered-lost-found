@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import api from "../lib/axios";
+import ResultSkeleton from "../components/ResultSkeleton";
 import useAuth from "../context/useAuth";
 
 function idValue(value) {
@@ -57,7 +58,7 @@ function ItemDetailsPage() {
   }
 
   if (error) return <main className="mx-auto max-w-3xl px-6 py-12"><p className="rounded-lg bg-red-50 p-4 text-red-700" role="alert">{error}</p><Link className="mt-4 inline-block text-indigo-700" to="/browse">Back to browse</Link></main>;
-  if (!item) return <main className="mx-auto max-w-3xl px-6 py-12 text-slate-500" role="status">Loading item...</main>;
+  if (!item) return <main className="mx-auto max-w-3xl px-6 py-12"><ResultSkeleton label="Loading item details…" /></main>;
 
   const ownerId = idValue(item.userId);
   const currentUserId = idValue(user);
@@ -70,7 +71,7 @@ function ItemDetailsPage() {
     <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8">
       <Link className="text-sm font-medium text-indigo-700" to="/browse">← Back to browse</Link>
       <article className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        {item.imageUrl && <img alt={item.title} className="max-h-[28rem] w-full object-cover" src={item.imageUrl} />}
+        {item.imageUrl && <img alt={item.title} className="max-h-[28rem] w-full bg-slate-100 object-contain" src={item.imageUrl} />}
         <div className="p-6">
           <div className="flex justify-between gap-4"><h1 className="text-3xl font-bold text-slate-900">{item.title}</h1><span className="h-fit rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">{item.type}</span></div>
           <p className="mt-4 leading-7 text-slate-600">{item.description}</p>
@@ -92,7 +93,7 @@ function ItemDetailsPage() {
         </form>
       </section>}
 
-      {claimSubmitted && <section className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-emerald-800" role="status"><h2 className="font-semibold">Request submitted</h2><p className="mt-1 text-sm">{claimSuccess}</p></section>}
+      {claimSubmitted && <section className="feedback-entry mt-6 rounded-xl border border-emerald-200 bg-emerald-50 p-6 text-emerald-800" role="status"><h2 className="font-semibold">Request submitted</h2><p className="mt-1 text-sm">{claimSuccess}</p></section>}
       {!canClaim && !claimSubmitted && item.type === "FOUND" && item.status !== "ACTIVE" && <p className="mt-6 rounded-xl bg-slate-100 p-4 text-sm text-slate-600">Claims are closed because this item is no longer active.</p>}
       {!canClaim && !claimSubmitted && item.type === "FOUND" && item.status === "ACTIVE" && isOwner && <p className="mt-6 rounded-xl bg-slate-100 p-4 text-sm text-slate-600">You cannot claim your own item.</p>}
     </main>

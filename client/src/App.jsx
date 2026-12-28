@@ -8,21 +8,14 @@ import SearchPage from "./pages/SearchPage";
 import ProtectedRoute from "./routes/ProtectedRoute";
 import PublicRoute from "./routes/PublicRoute";
 import AppLayout from "./layouts/AppLayout";
-import UnavailablePage from "./pages/UnavailablePage";
+import LandingPage from "./pages/LandingPage";
+import ProfilePage from "./pages/ProfilePage";
+import NotFoundPage from "./pages/NotFoundPage";
 import BrowsePage from "./pages/BrowsePage";
 import ItemDetailsPage from "./pages/ItemDetailsPage";
 import MyItemsPage from "./pages/MyItemsPage";
 import ClaimsPage from "./pages/ClaimsPage";
 import MyClaimsPage from "./pages/MyClaimsPage";
-
-function PlaceholderPage({ title, description }) {
-  return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col items-center justify-center bg-slate-50 px-6 text-center text-slate-900">
-      <h1 className="text-4xl font-bold tracking-tight">{title}</h1>
-      <p className="mt-3 text-slate-600">{description}</p>
-    </main>
-  );
-}
 
 function Navigation() {
   const { isAuthenticated, logout } = useAuth();
@@ -36,10 +29,10 @@ function Navigation() {
   }
 
   return (
-    <header className="border-b border-slate-200 bg-white px-6 py-4">
-      <nav className="mx-auto flex max-w-3xl items-center justify-between">
-        <Link className="font-semibold text-slate-900" to="/">Lost &amp; Found</Link>
-        <div className="flex gap-4 text-sm text-slate-600">
+    <header className="border-b border-[#dce4db] bg-[#f8f7ef] px-6 py-4">
+      <nav aria-label="Main navigation" className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
+        <Link className="site-brand text-slate-900" to="/"><span aria-hidden="true" className="brand-mark" />Recovery Desk</Link>
+        <div className="flex flex-wrap items-center gap-4 text-sm font-medium text-slate-600">
           {isAuthenticated ? (
             <>
               <Link to="/dashboard">Dashboard</Link><Link to="/browse">Browse</Link><Link to="/search">Semantic search</Link>
@@ -47,9 +40,9 @@ function Navigation() {
             </>
           ) : (
             <>
-              <Link to="/login">Login</Link>
-              <Link to="/signup">Sign up</Link>
-              <Link to="/search">Search</Link>
+              <Link className="hidden sm:inline" to="/search">AI search</Link>
+              <Link to="/login">Sign in</Link>
+              <Link className="btn-primary" to="/signup">Sign up</Link>
             </>
           )}
         </div>
@@ -69,7 +62,7 @@ function App() {
     <BrowserRouter>
       <Navigation />
       <Routes>
-        <Route path="/" element={<PlaceholderPage title="AI-Powered Lost & Found" description="Frontend foundation is running." />} />
+        <Route path="/" element={<LandingPage />} />
         <Route path="/login" element={<PublicRoute><LoginPage /></PublicRoute>} />
         <Route path="/signup" element={<PublicRoute><SignupPage /></PublicRoute>} />
         <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
@@ -82,8 +75,9 @@ function App() {
           <Route path="/my-items" element={<MyItemsPage />} />
           <Route path="/my-claims" element={<MyClaimsPage />} />
           <Route path="/claims-received" element={<ClaimsPage />} />
-          <Route path="/profile" element={<UnavailablePage title="Profile" />} />
+          <Route path="/profile" element={<ProfilePage />} />
         </Route>
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </BrowserRouter>
   );

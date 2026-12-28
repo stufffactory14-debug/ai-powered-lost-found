@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import SearchProgress from "../components/SearchProgress";
 import api from "../lib/axios";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -146,7 +147,7 @@ function FindMatchPage({ ItemCard = MatchCard }) {
           <p className="mt-2 text-xs text-slate-500">JPEG or PNG, up to 5 MB.</p>
 
           {previewUrl && (
-            <div className="mt-5 max-w-md">
+            <div className="upload-preview mt-5 max-w-md" key={previewUrl}>
               <img alt="Selected image preview" className="h-48 w-full rounded-xl border border-slate-200 bg-slate-50 object-contain" src={previewUrl} />
               <button className="mt-3 rounded border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700" onClick={removeImage} type="button">
                 Remove image
@@ -161,12 +162,12 @@ function FindMatchPage({ ItemCard = MatchCard }) {
         </form>
       </section>
 
-      {isLoading && <p className="mt-8 text-center text-slate-600" role="status">Searching for possible matches...</p>}
+      {isLoading && <SearchProgress>Comparing your image with active reports…</SearchProgress>}
       {!isLoading && hasSearched && !error && items.length === 0 && (
-        <p className="mt-8 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-600">No possible matches found. Try another image.</p>
+        <p className="empty-entry mt-8 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-600">No possible matches found. Try another image.</p>
       )}
       {!isLoading && items.length > 0 && (
-        <section aria-label="Possible image matches" className="mt-8 grid gap-5 md:grid-cols-2">
+        <section aria-label="Possible image matches" className="result-list mt-8 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
           {items.map((item, index) => <ItemCard item={item} key={item?._id || `image-match-${index}`} />)}
         </section>
       )}

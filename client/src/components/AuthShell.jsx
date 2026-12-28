@@ -1,8 +1,25 @@
 import { Link } from "react-router-dom";
 
-function AuthShell({ children, mode }) {
+export default function AuthShell({ children, mode }) {
   const isLogin = mode === "login";
-  return <main className="min-h-screen bg-slate-100 lg:grid lg:grid-cols-2"><section className="hidden bg-[#101a36] p-10 text-white lg:flex lg:flex-col lg:justify-between xl:p-16"><div><Link className="flex items-center gap-3 text-lg font-semibold" to="/"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-500">L</span>Lost &amp; Found</Link><div className="mt-24 max-w-lg"><p className="text-sm font-semibold uppercase tracking-[0.2em] text-indigo-300">Community-powered recovery</p><h1 className="mt-5 text-5xl font-bold leading-tight">Give lost things a way home.</h1><p className="mt-6 text-lg leading-8 text-slate-300">Post what you lost, share what you found, and use intelligent matching to reconnect people with their belongings.</p><div className="mt-10 grid gap-4 text-sm text-slate-300"><p><span className="mr-2 text-indigo-300">✦</span>Search by description or image</p><p><span className="mr-2 text-indigo-300">✦</span>Keep your community informed</p><p><span className="mr-2 text-indigo-300">✦</span>Built around safe, verified claims</p></div></div></div><p className="text-sm text-slate-400">A calmer way to find what matters.</p></section><section className="flex min-h-screen items-center justify-center px-5 py-10 sm:px-8"><div className="w-full max-w-md"><Link className="mb-8 flex items-center justify-center gap-2 font-semibold text-slate-900 lg:hidden" to="/"><span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white">L</span>Lost &amp; Found</Link><div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xl shadow-slate-200/60 sm:p-9"><p className="text-sm font-medium text-indigo-600">{isLogin ? "Welcome back" : "Join the community"}</p><h2 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">{isLogin ? "Sign in to your account" : "Create your account"}</h2><p className="mt-2 text-sm text-slate-600">{isLogin ? "Continue helping items find their way home." : "Start sharing and discovering lost and found items."}</p>{children}</div></div></section></main>;
+  return (
+    <main className="auth-layout page-entry mx-auto grid max-w-6xl items-stretch gap-0 px-6 py-10 sm:py-16 lg:grid-cols-[.9fr_1fr]">
+      <section className="hidden flex-col justify-between rounded-l-xl bg-[#112c24] p-10 text-white lg:flex">
+        <Link className="site-brand" to="/"><span aria-hidden="true" className="brand-mark" />Recovery Desk</Link>
+        <div className="my-10 max-w-sm">
+          <p className="font-mono text-xs font-medium uppercase tracking-wide text-indigo-200">Lost &amp; Found</p>
+          <p className="mt-4 font-serif text-5xl leading-[1.05] tracking-tight">A way back to what’s missing.</p>
+          <p className="mt-5 leading-7 text-emerald-50/75">Browse active reports, compare potential matches, and track requests from claim to return.</p>
+        </div>
+        <Link className="w-fit text-sm font-semibold text-indigo-200 hover:underline" to="/">Back to home <span aria-hidden="true">↗</span></Link>
+      </section>
+      <section className="flex justify-center rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-10 lg:rounded-l-none">
+        <div className="w-full max-w-md">
+          <h1 className="text-3xl font-bold tracking-tight text-slate-900">{isLogin ? "Sign in to your account" : "Create your account"}</h1>
+          <p className="mt-3 text-sm leading-6 text-slate-600">{isLogin ? "Open your reports, searches, and recovery requests." : "Create an account to report lost or found items and request a return."}</p>
+          {children}
+        </div>
+      </section>
+    </main>
+  );
 }
-
-export default AuthShell;
