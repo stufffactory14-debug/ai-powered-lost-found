@@ -13,10 +13,23 @@ const claimSchema = new mongoose.Schema({
   },
   verificationAnswer: {
     type: String,
-    required: true,
+    required() { return this.kind !== "RECOVERY_REQUEST"; },
     trim: true,
     maxlength: 500,
   },
+  kind: {
+    type: String,
+    enum: ["OWNERSHIP_CLAIM", "RECOVERY_REQUEST"],
+    default: "OWNERSHIP_CLAIM",
+  },
+  finderMessage: {
+    type: String,
+    trim: true,
+    maxlength: 500,
+    required() { return this.kind === "RECOVERY_REQUEST"; },
+  },
+  ownerContactConsentAt: Date,
+  requesterContactConsentAt: Date,
   status: {
     type: String,
     enum: ["PENDING", "ACCEPTED", "REJECTED"],

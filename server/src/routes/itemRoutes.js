@@ -21,6 +21,9 @@ router.get("/", getItems);
 router.post("/", authenticate, upload.single("image"), createItem);
 router.patch("/:id/status", authenticate, resolveMyItem);
 router.delete("/:id", authenticate, deleteMyItem);
-router.get("/:id", getItemById);
+router.get("/:id", (req, res, next) => {
+  if (req.headers.authorization) return authenticate(req, res, next);
+  return next();
+}, getItemById);
 
 module.exports = router;

@@ -8,12 +8,24 @@ const controllerPath = require.resolve("../src/controllers/claimController");
 let items;
 let claims;
 let ownedItems;
+let transactionQueue = Promise.resolve();
+const userModelPath = require.resolve("../src/models/User");
+require.cache[userModelPath] = { id: userModelPath, filename: userModelPath, loaded: true, exports: {
+  findById: (id) => ({ select: () => ({ lean: async () => ({ email: `${id}@example.test` }) }) }),
+} };
 
 require.cache[mongoosePath] = {
   id: mongoosePath,
   filename: mongoosePath,
   loaded: true,
-  exports: { isValidObjectId: (value) => /^claim|item/.test(value) },
+  exports: {
+    isValidObjectId: (value) => /^claim|item/.test(value),
+    connection: { transaction(callback) {
+      const result = transactionQueue.then(() => callback({}));
+      transactionQueue = result.catch(() => {});
+      return result;
+    } },
+  },
 };
 require.cache[itemPath] = {
   id: itemPath,
@@ -26,11 +38,21 @@ require.cache[itemPath] = {
       }
       throw new Error("Unexpected item query");
     },
-    findById: async (id) => items.find((item) => item._id === id) || null,
+    findById(id) {
+      const result = Promise.resolve(items.find((item) => item._id === id) || null);
+      result.select = () => result;
+      return result;
+    },
+    updateOne: async (filter, update) => {
+      const item = items.find((candidate) => candidate._id === filter._id && candidate.status === filter.status && candidate.acceptedClaimId === filter.acceptedClaimId);
+      if (!item) return { modifiedCount: 0 };
+      Object.assign(item, update.$set);
+      return { modifiedCount: 1 };
+    },
     findOneAndUpdate: async (filter, update) => {
       const item = items.find((candidate) => candidate._id === filter._id && candidate.userId === filter.userId && candidate.status === filter.status);
       if (!item) return null;
-      item.status = update.$set.status;
+      Object.assign(item, update.$set);
       return item;
     },
   },
@@ -45,6 +67,10 @@ require.cache[claimModelPath] = {
       return { sort: () => ({ lean: async () => result }) };
     },
     findById: async (id) => claims.find((claim) => claim._id === id) || null,
+    updateOne: async (filter, update) => {
+      const claim = claims.find((candidate) => candidate._id === filter._id && candidate.status === filter.status);
+      if (claim) Object.assign(claim, update.$set);
+    },
     findOneAndUpdate: async (filter, update) => {
       const claim = claims.find((candidate) => candidate._id === filter._id && candidate.status === filter.status);
       if (!claim) return null;
@@ -59,7 +85,7 @@ require.cache[claimModelPath] = {
   },
 };
 
-const { getReceivedClaims, reviewClaim } = require(controllerPath);
+const { getReceivedClaims, reviewClaim, getHandover, consentToContact, confirmReceipt } = require(controllerPath);
 
 function responseFor() {
   const response = { statusCode: 200, body: null };
@@ -81,6 +107,12 @@ async function callReceived(userId) {
 async function callReview(claimId, status, userId = "owner-1") {
   const { response, res } = responseFor();
   await reviewClaim({ params: { claimId }, body: { status }, userId }, res);
+  return response;
+}
+
+async function handoverAction(handler, userId) {
+  const { response, res } = responseFor();
+  await handler({ params: { claimId: "claim-1" }, userId }, res);
   return response;
 }
 
@@ -114,7 +146,7 @@ function reset() {
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.claim.status, "ACCEPTED");
   assert.equal(response.body.claim.verificationAnswer, undefined);
-  assert.equal(items[0].status, "RESOLVED");
+  assert.equal(items[0].status, "HANDOVER_PENDING");
   assert.equal(claims.find((claim) => claim._id === "claim-2").status, "REJECTED");
 
   reset();
@@ -152,6 +184,40 @@ function reset() {
   ]);
   assert.equal(concurrentResponses.filter((result) => result.statusCode === 200).length, 1);
   assert.equal(claims.filter((claim) => claim.status === "ACCEPTED").length, 1);
+  assert.equal(items[0].status, "HANDOVER_PENDING");
+
+  reset();
+  assert.equal((await handoverAction(confirmReceipt, "claimant-1")).statusCode, 409);
+  await callReview("claim-1", "ACCEPTED");
+  assert.equal((await handoverAction(getHandover, "other")).statusCode, 403);
+  assert.equal((await handoverAction(consentToContact, "other")).statusCode, 403);
+  await handoverAction(consentToContact, "owner-1");
+  assert.equal((await handoverAction(getHandover, "owner-1")).body.email, null);
+  await handoverAction(consentToContact, "claimant-1");
+  assert.equal((await handoverAction(getHandover, "owner-1")).body.email, "claimant-1@example.test");
+  assert.equal((await handoverAction(getHandover, "claimant-1")).body.email, "owner-1@example.test");
+  assert.equal((await handoverAction(confirmReceipt, "owner-1")).statusCode, 403);
+  const confirmations = await Promise.all([
+    handoverAction(confirmReceipt, "claimant-1"),
+    handoverAction(confirmReceipt, "claimant-1"),
+  ]);
+  assert.deepEqual(confirmations.map((response) => response.statusCode).sort(), [200, 409]);
+  assert.ok(items[0].handoverCompletedAt instanceof Date);
+  assert.equal(items[0].status, "RESOLVED");
+
+  reset();
+  items[0].type = "LOST";
+  claims[0].kind = "RECOVERY_REQUEST";
+  await callReview("claim-1", "ACCEPTED");
+  assert.equal((await handoverAction(confirmReceipt, "claimant-1")).statusCode, 403);
+  assert.equal((await handoverAction(confirmReceipt, "owner-1")).statusCode, 200);
+
+  reset();
+  items[0].status = "RESOLVED";
+  claims[0].status = "ACCEPTED";
+  assert.equal((await handoverAction(getHandover, "owner-1")).statusCode, 409);
+  const history = await callReceived("owner-1");
+  assert.equal(history.body.claims[0].status, "ACCEPTED");
   assert.equal(items[0].status, "RESOLVED");
 
   console.log("Claim review listing, authorization, transitions, safe responses, and concurrency checks passed.");

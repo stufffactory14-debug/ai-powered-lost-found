@@ -4,11 +4,16 @@ const mongoosePath = require.resolve("mongoose");
 const itemPath = require.resolve("../src/models/Item");
 const claimModelPath = require.resolve("../src/models/Claim");
 const controllerPath = require.resolve("../src/controllers/claimController");
+const userPath = require.resolve("../src/models/User");
+require.cache[userPath] = { id: userPath, filename: userPath, loaded: true, exports: {} };
 
 let item;
 let claim;
 
-require.cache[mongoosePath] = { id: mongoosePath, filename: mongoosePath, loaded: true, exports: { isValidObjectId: (value) => /^claim|item/.test(value) } };
+require.cache[mongoosePath] = { id: mongoosePath, filename: mongoosePath, loaded: true, exports: {
+  isValidObjectId: (value) => /^claim|item/.test(value),
+  connection: { transaction: (callback) => callback({}) },
+} };
 require.cache[itemPath] = {
   id: itemPath,
   filename: itemPath,

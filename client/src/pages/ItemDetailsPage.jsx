@@ -11,6 +11,7 @@ function ItemDetailsPage() {
   const { id } = useParams();
   const { user } = useAuth();
   const [item, setItem] = useState(null);
+  const [showRecoveryForm, setShowRecoveryForm] = useState(false);
   const [answer, setAnswer] = useState("");
   const [error, setError] = useState("");
   const [claimError, setClaimError] = useState("");
@@ -42,8 +43,10 @@ function ItemDetailsPage() {
     setClaimError("");
     setClaimSuccess("");
     try {
-      await api.post("/claims", { itemId: id, verificationAnswer: trimmedAnswer });
-      setClaimSuccess("Your claim was submitted and is pending review.");
+      await api.post("/claims", item.type === "LOST"
+        ? { itemId: id, kind: "RECOVERY_REQUEST", finderMessage: trimmedAnswer }
+        : { itemId: id, verificationAnswer: trimmedAnswer });
+      setClaimSuccess("Your request was submitted and is pending review.");
       setClaimSubmitted(true);
       setAnswer("");
     } catch (requestError) {
@@ -59,6 +62,8 @@ function ItemDetailsPage() {
   const ownerId = idValue(item.userId);
   const currentUserId = idValue(user);
   const isOwner = ownerId && currentUserId && String(ownerId) === String(currentUserId);
+  const isRecovery = item.type === "LOST";
+  const canRecover = Boolean(user) && isRecovery && item.status === "ACTIVE" && !isOwner;
   const canClaim = Boolean(user) && item.type === "FOUND" && item.status === "ACTIVE" && !isOwner;
 
   return (
@@ -73,20 +78,21 @@ function ItemDetailsPage() {
         </div>
       </article>
 
-      {canClaim && !claimSubmitted && <section className="mt-6 rounded-2xl border border-indigo-100 bg-white p-6 shadow-sm" aria-labelledby="claim-heading">
-        <h2 className="text-xl font-semibold text-slate-900" id="claim-heading">Submit a Claim</h2>
-        {typeof item.verificationQuestion === "string" && item.verificationQuestion.trim()
+      {canRecover && !showRecoveryForm && !claimSubmitted && <button className="mt-6 rounded-lg bg-indigo-600 px-4 py-2 text-white" onClick={() => setShowRecoveryForm(true)} type="button">I Found This Item</button>}
+      {(canClaim || (canRecover && showRecoveryForm)) && !claimSubmitted && <section className="mt-6 rounded-2xl border border-indigo-100 bg-white p-6 shadow-sm" aria-labelledby="claim-heading">
+        <h2 className="text-xl font-semibold text-slate-900" id="claim-heading">{isRecovery ? "Send a recovery request" : "Submit a Claim"}</h2>
+        {isRecovery ? <p className="mt-2 text-sm text-slate-600">Tell the report creator where or how you found the item.</p> : typeof item.verificationQuestion === "string" && item.verificationQuestion.trim()
           ? <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">Owner’s verification question</p><p className="mt-2 text-sm text-slate-800">{item.verificationQuestion}</p></div>
           : <p className="mt-2 text-sm text-slate-600">No custom question was provided. Describe a detail that helps the finder verify this item is yours.</p>}
         <form className="mt-5" onSubmit={submitClaim}>
-          <label className="block text-sm font-medium text-slate-700" htmlFor="verification-answer">Verification answer</label>
-          <textarea className="mt-2 min-h-28 w-full rounded-lg border border-slate-300 px-3 py-3 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200" disabled={submittingClaim} id="verification-answer" maxLength={500} onChange={(event) => setAnswer(event.target.value)} placeholder="Enter your answer" required value={answer} />
+          <label className="block text-sm font-medium text-slate-700" htmlFor="verification-answer">{isRecovery ? "Finder message" : "Verification answer"}</label>
+          <textarea className="mt-2 min-h-28 w-full rounded-lg border border-slate-300 px-3 py-3 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200" disabled={submittingClaim} id="verification-answer" maxLength={500} onChange={(event) => setAnswer(event.target.value)} placeholder={isRecovery ? "Where or how you found it" : "Enter your answer"} required value={answer} />
           {claimError && <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert">{claimError}</p>}
-          <button className="mt-4 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60" disabled={submittingClaim} type="submit">{submittingClaim ? "Submitting..." : "Submit Claim"}</button>
+          <button className="mt-4 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60" disabled={submittingClaim} type="submit">{submittingClaim ? "Submitting..." : isRecovery ? "Send request" : "Submit Claim"}</button>
         </form>
       </section>}
 
-      {claimSubmitted && <section className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-emerald-800" role="status"><h2 className="font-semibold">Claim submitted</h2><p className="mt-1 text-sm">{claimSuccess}</p></section>}
+      {claimSubmitted && <section className="mt-6 rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-emerald-800" role="status"><h2 className="font-semibold">Request submitted</h2><p className="mt-1 text-sm">{claimSuccess}</p></section>}
       {!canClaim && !claimSubmitted && item.type === "FOUND" && item.status !== "ACTIVE" && <p className="mt-6 rounded-xl bg-slate-100 p-4 text-sm text-slate-600">Claims are closed because this item is no longer active.</p>}
       {!canClaim && !claimSubmitted && item.type === "FOUND" && item.status === "ACTIVE" && isOwner && <p className="mt-6 rounded-xl bg-slate-100 p-4 text-sm text-slate-600">You cannot claim your own item.</p>}
     </main>

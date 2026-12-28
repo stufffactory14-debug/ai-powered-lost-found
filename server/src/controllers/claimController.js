@@ -1,6 +1,17 @@
 const mongoose = require("mongoose");
 const Claim = require("../models/Claim");
 const Item = require("../models/Item");
+const User = require("../models/User");
+
+function workflowError(status, message) {
+  return Object.assign(new Error(message), { workflowStatus: status });
+}
+
+function workflowFailure(res, error, message) {
+  if (error.workflowStatus) return res.status(error.workflowStatus).json({ success: false, message: error.message });
+  console.error(message, error.name);
+  return res.status(500).json({ success: false, message });
+}
 
 const MAX_VERIFICATION_ANSWER_LENGTH = 500;
 const MAX_CLARIFICATION_QUESTION_LENGTH = 500;
@@ -12,12 +23,14 @@ function safeClaimResponse(claim, { includeVerificationAnswer = false, includeCl
     itemId: claim.itemId,
     claimedBy: claim.claimedBy,
     status: claim.status,
+    kind: claim.kind || "OWNERSHIP_CLAIM",
     createdAt: claim.createdAt,
     reviewedAt: claim.reviewedAt,
   };
 
   if (includeVerificationAnswer) {
-    response.verificationAnswer = claim.verificationAnswer;
+    if (claim.kind === "RECOVERY_REQUEST") response.finderMessage = claim.finderMessage;
+    else response.verificationAnswer = claim.verificationAnswer;
   }
 
   if (includeClarification) {
@@ -31,81 +44,41 @@ function safeClaimResponse(claim, { includeVerificationAnswer = false, includeCl
 }
 
 async function createClaim(req, res) {
-  const { itemId, verificationAnswer } = req.body || {};
-
+  const { itemId, verificationAnswer, finderMessage, kind = "OWNERSHIP_CLAIM" } = req.body || {};
   if (typeof itemId !== "string" || !mongoose.isValidObjectId(itemId)) {
-    return res.status(400).json({
-      success: false,
-      message: "A valid itemId is required.",
-    });
+    return res.status(400).json({ success: false, message: "A valid itemId is required." });
   }
-
-  if (
-    typeof verificationAnswer !== "string"
-    || !verificationAnswer.trim()
-    || verificationAnswer.trim().length > MAX_VERIFICATION_ANSWER_LENGTH
-  ) {
-    return res.status(400).json({
-      success: false,
-      message: `verificationAnswer must be a non-empty string of ${MAX_VERIFICATION_ANSWER_LENGTH} characters or fewer.`,
-    });
+  if (!["OWNERSHIP_CLAIM", "RECOVERY_REQUEST"].includes(kind)) {
+    return res.status(400).json({ success: false, message: "Invalid request kind." });
   }
+  const recovery = kind === "RECOVERY_REQUEST";
+  const field = recovery ? "finderMessage" : "verificationAnswer";
+  const message = recovery ? finderMessage : verificationAnswer;
+  const validation = validateClarificationText(message, field, MAX_VERIFICATION_ANSWER_LENGTH);
+  if (validation) return res.status(400).json({ success: false, message: validation });
 
   try {
-    const item = await Item.findById(itemId);
-    if (!item) {
-      return res.status(404).json({ success: false, message: "Item not found." });
-    }
-
-    if (item.type !== "FOUND") {
-      return res.status(400).json({
-        success: false,
-        message: "Claims can only be submitted for FOUND items.",
-      });
-    }
-
-    if (item.status !== "ACTIVE") {
-      return res.status(400).json({
-        success: false,
-        message: "Claims can only be submitted for ACTIVE items.",
-      });
-    }
-
-    if (item.userId?.toString() === req.userId?.toString()) {
-      return res.status(400).json({
-        success: false,
-        message: "You cannot claim your own item.",
-      });
-    }
-
-    const existingPendingClaim = await Claim.findOne({
-      itemId,
-      claimedBy: req.userId,
-      status: "PENDING",
+    const claim = await mongoose.connection.transaction(async (session) => {
+      // Every submission writes the same item before checking for duplicates.
+      // MongoDB retries conflicting transactions with a fresh snapshot.
+      const item = await Item.findOneAndUpdate(
+        { _id: itemId, status: "ACTIVE", type: recovery ? "LOST" : "FOUND", userId: { $ne: req.userId } },
+        { $inc: { requestRevision: 1 } },
+        { session, timestamps: false },
+      );
+      if (!item) {
+        if (!await Item.findById(itemId, null, { session })) throw workflowError(404, "Item not found.");
+        throw workflowError(400, "Requests require an active report of the matching type from another user.");
+      }
+      if (await Claim.findOne({ itemId, claimedBy: req.userId, status: "PENDING" }, null, { session })) {
+        throw workflowError(409, "You already have a pending request for this item.");
+      }
+      const [created] = await Claim.create([{ itemId, claimedBy: req.userId, kind, [field]: message.trim() }], { session });
+      return created;
     });
-    if (existingPendingClaim) {
-      return res.status(409).json({
-        success: false,
-        message: "You already have a pending claim for this item.",
-      });
-    }
-
-    const claim = await Claim.create({
-      itemId,
-      claimedBy: req.userId,
-      verificationAnswer: verificationAnswer.trim(),
-    });
-
-    return res.status(201).json({
-      success: true,
-      claim: safeClaimResponse(claim),
-    });
+    return res.status(201).json({ success: true, claim: safeClaimResponse(claim) });
   } catch (error) {
-    console.error("Claim submission failed:", error.name || "Error");
-    return res.status(500).json({
-      success: false,
-      message: "Unable to submit claim.",
-    });
+    return workflowFailure(res, error, "Unable to submit request.");
   }
 }
 
@@ -148,6 +121,7 @@ function safeItemSummary(item) {
     location: item.location,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
+    handoverCompletedAt: item.handoverCompletedAt,
   };
 }
 
@@ -164,6 +138,7 @@ async function getMyClaims(req, res) {
       success: true,
       claims: claims.map((claim) => ({
         ...safeClaimResponse(claim, { includeClarification: true }),
+        ...(claim.kind === "RECOVERY_REQUEST" ? { finderMessage: claim.finderMessage } : {}),
         item: itemById.get(claim.itemId?.toString()) || null,
       })),
     });
@@ -247,120 +222,114 @@ async function replyToClarification(req, res) {
 async function reviewClaim(req, res) {
   const { claimId } = req.params;
   const { status } = req.body || {};
-
-  if (!mongoose.isValidObjectId(claimId)) {
-    return res.status(400).json({ success: false, message: "Invalid claim ID." });
+  if (!mongoose.isValidObjectId(claimId) || !["ACCEPTED", "REJECTED"].includes(status)) {
+    return res.status(400).json({ success: false, message: "A valid claim ID and review status are required." });
   }
-
-  if (!["ACCEPTED", "REJECTED"].includes(status)) {
-    return res.status(400).json({
-      success: false,
-      message: "status must be ACCEPTED or REJECTED.",
-    });
-  }
-
   try {
-    const claim = await Claim.findById(claimId);
-    if (!claim) {
-      return res.status(404).json({ success: false, message: "Claim not found." });
-    }
+    const reviewed = await mongoose.connection.transaction(async (session) => {
+      const claim = await Claim.findById(claimId, null, { session });
+      if (!claim) throw workflowError(404, "Request not found.");
+      const item = await Item.findById(claim.itemId, null, { session });
+      if (!item) throw workflowError(404, "Item not found.");
+      if (String(item.userId) !== String(req.userId)) throw workflowError(403, "Only the report creator can review this request.");
+      if (String(claim.claimedBy) === String(req.userId)) throw workflowError(400, "You cannot review your own request.");
+      if (claim.status !== "PENDING") throw workflowError(409, "Only pending requests can be reviewed.");
 
-    if (claim.status !== "PENDING") {
-      return res.status(409).json({
-        success: false,
-        message: "Only pending claims can be reviewed.",
-      });
-    }
-
-    if (claim.clarificationQuestion && !claim.clarificationReply) {
-      return res.status(409).json({
-        success: false,
-        message: "The claimant must reply to the clarification request before review.",
-      });
-    }
-
-    const item = await Item.findById(claim.itemId);
-    if (!item) {
-      return res.status(404).json({ success: false, message: "Item not found." });
-    }
-
-    if (item.userId?.toString() !== req.userId?.toString()) {
-      return res.status(403).json({
-        success: false,
-        message: "Only the item owner can review this claim.",
-      });
-    }
-
-    if (claim.claimedBy?.toString() === req.userId?.toString()) {
-      return res.status(400).json({
-        success: false,
-        message: "You cannot review your own claim.",
-      });
-    }
-
-    let reviewedClaim;
-    if (status === "ACCEPTED") {
-      if (item.status !== "ACTIVE") {
-        return res.status(409).json({
-          success: false,
-          message: "Only claims for ACTIVE items can be accepted.",
-        });
+      if (status === "ACCEPTED") {
+        if (claim.clarificationQuestion && !claim.clarificationReply) {
+          throw workflowError(409, "Wait for the clarification reply before accepting.");
+        }
+        const handover = await Item.findOneAndUpdate(
+          { _id: item._id, userId: req.userId, status: "ACTIVE", acceptedClaimId: null },
+          { $set: { status: "HANDOVER_PENDING", acceptedClaimId: claim._id } },
+          { session, new: true },
+        );
+        if (!handover) throw workflowError(409, "This item is no longer accepting requests.");
       }
-
-      // Atomically acquire the ACTIVE item before accepting. A concurrent
-      // acceptance for any claim on this item will receive no matching item.
-      const resolvedItem = await Item.findOneAndUpdate(
-        { _id: item._id, userId: req.userId, status: "ACTIVE" },
-        { $set: { status: "RESOLVED" } },
-        { new: true },
+      const reviewedAt = new Date();
+      const updated = await Claim.findOneAndUpdate(
+        { _id: claimId, status: "PENDING" }, { $set: { status, reviewedAt } }, { session, new: true },
       );
-      if (!resolvedItem) {
-        return res.status(409).json({
-          success: false,
-          message: "This item has already been resolved by another review.",
-        });
+      if (!updated) throw workflowError(409, "This request has already been reviewed.");
+      if (status === "ACCEPTED") {
+        await Claim.updateMany(
+          { itemId: item._id, status: "PENDING", _id: { $ne: claimId } },
+          { $set: { status: "REJECTED", reviewedAt } }, { session },
+        );
       }
+      return updated;
+    });
+    return res.status(200).json({ success: true, claim: safeClaimResponse(reviewed) });
+  } catch (error) {
+    return workflowFailure(res, error, "Unable to review request.");
+  }
+}
 
-      reviewedClaim = await Claim.findOneAndUpdate(
-        { _id: claimId, status: "PENDING" },
-        { $set: { status: "ACCEPTED", reviewedAt: new Date() } },
-        { new: true },
-      );
-      if (!reviewedClaim) {
-        return res.status(409).json({
-          success: false,
-          message: "This claim has already been reviewed.",
-        });
-      }
+async function loadHandover(req, session) {
+  if (!mongoose.isValidObjectId(req.params.claimId)) throw workflowError(400, "Invalid claim ID.");
+  const claim = await Claim.findById(req.params.claimId, null, { session });
+  if (!claim) throw workflowError(404, "Request not found.");
+  const item = await Item.findById(claim.itemId, null, { session }).select("+acceptedClaimId");
+  if (!item) throw workflowError(404, "Item not found.");
+  const isOwner = String(item.userId) === String(req.userId);
+  if (!isOwner && String(claim.claimedBy) !== String(req.userId)) throw workflowError(403, "Only request participants can access handover.");
+  if (claim.status !== "ACCEPTED" || String(item.acceptedClaimId) !== String(claim._id)) {
+    throw workflowError(409, "No handover is available for this request.");
+  }
+  return { claim, item, isOwner };
+}
 
-      await Claim.updateMany(
-        { itemId: item._id, status: "PENDING", _id: { $ne: claimId } },
-        { $set: { status: "REJECTED", reviewedAt: new Date() } },
-      );
-    } else {
-      reviewedClaim = await Claim.findOneAndUpdate(
-        { _id: claimId, status: "PENDING" },
-        { $set: { status: "REJECTED", reviewedAt: new Date() } },
-        { new: true },
-      );
-      if (!reviewedClaim) {
-        return res.status(409).json({
-          success: false,
-          message: "This claim has already been reviewed.",
-        });
-      }
-    }
-
+async function getHandover(req, res) {
+  try {
+    const { claim, item, isOwner } = await loadHandover(req);
+    const bothConsented = Boolean(claim.ownerContactConsentAt && claim.requesterContactConsentAt);
+    const other = bothConsented
+      ? await User.findById(isOwner ? claim.claimedBy : item.userId).select("email").lean()
+      : null;
     return res.status(200).json({
-      success: true,
-      claim: safeClaimResponse(reviewedClaim),
+      status: item.status,
+      completedAt: item.handoverCompletedAt || null,
+      consented: Boolean(isOwner ? claim.ownerContactConsentAt : claim.requesterContactConsentAt),
+      bothConsented,
+      email: other?.email || null,
+      canConfirm: item.status === "HANDOVER_PENDING" && (item.type === "LOST" ? isOwner : !isOwner),
     });
   } catch (error) {
-    console.error("Claim review failed:", error.name || "Error");
-    return res.status(500).json({
-      success: false,
-      message: "Unable to review claim.",
+    return workflowFailure(res, error, "Unable to load handover.");
+  }
+}
+
+async function consentToContact(req, res) {
+  try {
+    await mongoose.connection.transaction(async (session) => {
+      const { claim, item, isOwner } = await loadHandover(req, session);
+      const pending = await Item.updateOne(
+        { _id: item._id, status: "HANDOVER_PENDING", acceptedClaimId: claim._id },
+        { $inc: { requestRevision: 1 } }, { session, timestamps: false },
+      );
+      if (!pending.modifiedCount) throw workflowError(409, "Contact consent is closed.");
+      const field = isOwner ? "ownerContactConsentAt" : "requesterContactConsentAt";
+      await Claim.updateOne({ _id: claim._id, status: "ACCEPTED", [field]: null }, { $set: { [field]: new Date() } }, { session });
     });
+    return res.status(200).json({ success: true });
+  } catch (error) {
+    return workflowFailure(res, error, "Unable to record consent.");
+  }
+}
+
+async function confirmReceipt(req, res) {
+  try {
+    const { claim, item, isOwner } = await loadHandover(req);
+    if (item.type === "LOST" ? !isOwner : isOwner) throw workflowError(403, "Only the recipient can confirm receipt.");
+    const completedAt = new Date();
+    const result = await Item.updateOne(
+      { _id: item._id, status: "HANDOVER_PENDING", acceptedClaimId: claim._id },
+      { $set: { status: "RESOLVED", handoverCompletedAt: completedAt } },
+    );
+    if (!result.modifiedCount) throw workflowError(409, "This handover is no longer pending.");
+    return res.status(200).json({ success: true, completedAt });
+  } catch (error) {
+    return workflowFailure(res, error, "Unable to confirm receipt.");
   }
 }
 
@@ -371,4 +340,7 @@ module.exports = {
   requestClarification,
   replyToClarification,
   reviewClaim,
+  getHandover,
+  consentToContact,
+  confirmReceipt,
 };

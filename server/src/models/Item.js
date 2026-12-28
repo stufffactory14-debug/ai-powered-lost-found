@@ -25,9 +25,12 @@ const itemSchema = new mongoose.Schema(
     status: {
       type: String,
       required: true,
-      enum: ["ACTIVE", "RESOLVED"],
+      enum: ["ACTIVE", "HANDOVER_PENDING", "RESOLVED"],
       default: "ACTIVE",
     },
+    acceptedClaimId: { type: mongoose.Schema.Types.ObjectId, ref: "Claim", select: false },
+    requestRevision: { type: Number, select: false },
+    handoverCompletedAt: Date,
     imageUrl: {
       type: String,
       trim: true,

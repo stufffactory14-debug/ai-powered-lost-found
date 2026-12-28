@@ -66,6 +66,9 @@ async function callSearch() {
   assert.equal(lastFilter.status, "ACTIVE");
   assert.deepEqual(response.body.items.map((item) => item._id), ["far"]);
   assert.deepEqual(response.body.items.map((item) => item.distance), [0.4]);
+  mockedItems.get("near").status = "HANDOVER_PENDING";
+  response = await callSearch();
+  assert.deepEqual(response.body.items.map((item) => item._id), ["far"]);
 
   console.log("Semantic search distance filtering and ranking checks passed.");
 })().catch((error) => {

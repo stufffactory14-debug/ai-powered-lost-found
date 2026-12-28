@@ -35,7 +35,7 @@ assert.notEqual(searchRouteIndex, -1, "GET /search route was not registered");
 assert.notEqual(idRouteIndex, -1, "GET /:id route was not registered");
 assert.ok(searchRouteIndex < idRouteIndex, "GET /search must precede GET /:id");
 assert.equal(routes[searchRouteIndex].handler, controllers.searchItems, "GET /search must use searchItems");
-assert.equal(routes[idRouteIndex].handler, controllers.getItemById, "GET /:id must use getItemById");
+assert.equal(routes[idRouteIndex].finalHandler, controllers.getItemById, "GET /:id must use getItemById after optional authentication");
 
 const imageSearchRoute = routes.find((route) => route.method === "post" && route.path === "/search/image");
 assert.ok(imageSearchRoute, "POST /search/image route was not registered");

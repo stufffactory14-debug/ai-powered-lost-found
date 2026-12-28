@@ -21,7 +21,7 @@ const Item = {
   find(filter) {
     findFilter = filter;
     return {
-      populate: async () => activeItems,
+      populate: async () => activeItems.filter((item) => item.status === filter.status),
     };
   },
 };
@@ -124,6 +124,9 @@ async function runSearch({ file = { mimetype: "image/png", buffer: Buffer.from("
   assert.deepEqual(findFilter, { _id: { $in: ["own", "near"] }, status: "ACTIVE" });
   assert.equal(response.body.items[0].distance, 0.2);
   assert.equal(response.body.items[0].email, undefined);
+  activeItems.find((item) => item._id === "near").status = "HANDOVER_PENDING";
+  response = await runSearch({ query: { limit: "3" } });
+  assert.deepEqual(response.body.items, []);
 
   queryResult = {
     ids: [["black-samsung-phone", "black-smartphone", "black-wallet"]],

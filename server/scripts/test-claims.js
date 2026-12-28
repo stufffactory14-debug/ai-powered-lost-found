@@ -4,6 +4,8 @@ const mongoosePath = require.resolve("mongoose");
 const itemPath = require.resolve("../src/models/Item");
 const claimModelPath = require.resolve("../src/models/Claim");
 const controllerPath = require.resolve("../src/controllers/claimController");
+const userPath = require.resolve("../src/models/User");
+require.cache[userPath] = { id: userPath, filename: userPath, loaded: true, exports: {} };
 
 let item = {
   _id: "valid-item",
@@ -13,6 +15,7 @@ let item = {
 };
 let pendingClaim = null;
 const createdClaims = [];
+let queue = Promise.resolve();
 
 require.cache[mongoosePath] = {
   id: mongoosePath,
@@ -20,6 +23,11 @@ require.cache[mongoosePath] = {
   loaded: true,
   exports: {
     isValidObjectId: (value) => value === "valid-item",
+    connection: { transaction(callback) {
+      const result = queue.then(() => callback({}));
+      queue = result.catch(() => {});
+      return result;
+    } },
   },
 };
 require.cache[itemPath] = {
@@ -28,6 +36,7 @@ require.cache[itemPath] = {
   loaded: true,
   exports: {
     findById: async () => item,
+    findOneAndUpdate: async (filter) => item?.type === filter.type && item.status === filter.status && item.userId !== filter.userId.$ne ? item : null,
   },
 };
 require.cache[claimModelPath] = {
@@ -36,7 +45,7 @@ require.cache[claimModelPath] = {
   loaded: true,
   exports: {
     findOne: async () => pendingClaim,
-    create: async (data) => {
+    create: async ([data]) => {
       const claim = {
         _id: "claim-1",
         ...data,
@@ -45,7 +54,8 @@ require.cache[claimModelPath] = {
         reviewedAt: null,
       };
       createdClaims.push(claim);
-      return claim;
+      if (data.kind === "RECOVERY_REQUEST") pendingClaim = claim;
+      return [claim];
     },
   },
 };
@@ -82,6 +92,14 @@ async function callClaim(body, userId = "claimant-1") {
   item = { _id: "valid-item", type: "LOST", status: "ACTIVE", userId: "owner-1" };
   response = await callClaim({ itemId: "valid-item", verificationAnswer: "answer" });
   assert.equal(response.statusCode, 400);
+
+  const recovery = { itemId: "valid-item", kind: "RECOVERY_REQUEST", finderMessage: "Found by the east entrance" };
+  const simultaneous = await Promise.all([callClaim(recovery), callClaim(recovery)]);
+  assert.deepEqual(simultaneous.map((result) => result.statusCode), [201, 409]);
+  assert.equal(simultaneous[0].body.claim.kind, "RECOVERY_REQUEST");
+  assert.equal(simultaneous[0].body.claim.finderMessage, undefined);
+  assert.equal(createdClaims.at(-1).finderMessage, recovery.finderMessage);
+  pendingClaim = null;
 
   item = { _id: "valid-item", type: "FOUND", status: "RESOLVED", userId: "owner-1" };
   response = await callClaim({ itemId: "valid-item", verificationAnswer: "answer" });

@@ -201,7 +201,7 @@ async function getItems(req, res) {
 
 async function getMyItems(req, res) {
   const typeError = validateQueryValue(req.query.type, ITEM_TYPES, "type");
-  const statusError = validateQueryValue(req.query.status, ITEM_STATUSES, "status");
+  const statusError = validateQueryValue(req.query.status, [...ITEM_STATUSES, "HANDOVER_PENDING"], "status");
   if (typeError || statusError) return res.status(400).json({ success: false, message: typeError || statusError });
 
   try {
@@ -236,8 +236,9 @@ async function deleteMyItem(req, res) {
   const { id } = req.params;
   if (!mongoose.isValidObjectId(id)) return res.status(400).json({ success: false, message: "Invalid item ID." });
   try {
-    const item = await Item.findOne({ _id: id, userId: req.userId });
+    const item = await Item.findOne({ _id: id, userId: req.userId }, "+requestRevision");
     if (!item) return res.status(404).json({ success: false, message: "Item not found or not owned by you." });
+    if (item.status === "HANDOVER_PENDING") return res.status(409).json({ success: false, message: "An item in handover cannot be deleted." });
     const claimCount = await Claim.countDocuments({ itemId: id });
     if (claimCount > 0) return res.status(409).json({ success: false, message: "Items with claims cannot be deleted." });
 
@@ -245,7 +246,8 @@ async function deleteMyItem(req, res) {
     const imageCollection = await getImageCollection();
     await textCollection.delete({ ids: [id] });
     await imageCollection.delete({ ids: [id] });
-    await Item.deleteOne({ _id: id, userId: req.userId });
+    const result = await Item.deleteOne({ _id: id, userId: req.userId, status: { $ne: "HANDOVER_PENDING" }, acceptedClaimId: null, requestRevision: item.requestRevision ?? null });
+    if (result?.deletedCount === 0) return res.status(409).json({ success: false, message: "The item changed during deletion." });
     return res.status(200).json({ success: true, message: "Item deleted." });
   } catch (error) {
     console.error("Item deletion failed:", error.name || "Error");
@@ -271,6 +273,11 @@ async function getItemById(req, res) {
         success: false,
         message: "Item not found.",
       });
+    }
+
+    if (item.status !== "ACTIVE" && userIdString(item.userId) !== String(req.userId)) {
+      const accepted = req.userId && await Claim.exists({ itemId: item._id, claimedBy: req.userId, status: "ACCEPTED" });
+      if (!accepted) return res.status(404).json({ success: false, message: "Item not found." });
     }
 
     return res.status(200).json({ success: true, item });
