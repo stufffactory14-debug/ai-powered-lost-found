@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { mergeTextMatches } = require("../services/itemTextMatchingService");
 const Item = require("../models/Item");
 const Claim = require("../models/Claim");
 const { cloudinary, isCloudinaryConfigured } = require("../config/cloudinary");
@@ -356,10 +357,6 @@ async function searchItems(req, res) {
       return typeof distance === "number" && Number.isFinite(distance) && distance <= maxDistance;
     });
 
-    if (matchingIds.length === 0) {
-      return res.status(200).json({ success: true, items: [] });
-    }
-
     const items = await Item.find({ _id: { $in: matchingIds }, status: "ACTIVE" }).populate(safeUserPopulate());
     const itemsById = new Map(items.map((item) => [item._id.toString(), item]));
     const rankedItems = matchingIds
@@ -373,7 +370,10 @@ async function searchItems(req, res) {
       })
       .filter(Boolean);
 
-    return res.status(200).json({ success: true, items: rankedItems });
+    // Bounded lexical fallback complements semantic results without another AI call.
+    const candidates = await Item.find({ status: "ACTIVE" }).sort({ createdAt: -1 }).limit(200)
+      .select("_id title description location category type status imageUrl createdAt").lean();
+    return res.status(200).json({ success: true, items: mergeTextMatches(query, candidates, rankedItems, limit) });
   } catch (error) {
     console.error("Semantic item search failed:", error.message);
     return res.status(500).json({

@@ -13,6 +13,7 @@ const embeddingServicePath = require.resolve("../src/services/itemEmbeddingServi
 
 const Item = {
   find: (filter) => ({
+    sort: () => ({ limit: () => ({ select: () => ({ lean: async () => [...mockedItems.values()] }) }) }),
     populate: async () => {
       lastFilter = filter;
       return [...filter._id.$in].map((id) => mockedItems.get(id)).filter((item) => item && item.status === filter.status);
@@ -37,13 +38,13 @@ mockedItems.set("far", { _id: "far", title: "Far result", status: "ACTIVE", toOb
 
 const { searchItems } = require(controllerPath);
 
-async function callSearch() {
+async function callSearch(query = "bag lost") {
   const response = { statusCode: 200, body: null };
   const res = {
     status(code) { response.statusCode = code; return this; },
     json(body) { response.body = body; return this; },
   };
-  await searchItems({ query: { q: "bag lost", limit: "2" } }, res);
+  await searchItems({ query: { q: query, limit: "2" } }, res);
   return response;
 }
 
@@ -69,6 +70,20 @@ async function callSearch() {
   mockedItems.get("near").status = "HANDOVER_PENDING";
   response = await callSearch();
   assert.deepEqual(response.body.items.map((item) => item._id), ["far"]);
+
+  mockedItems.set("bottle", { _id: "bottle", title: "Blue Water Bottle", status: "ACTIVE" });
+  distances = [0.9, 0.95];
+  response = await callSearch("botle");
+  assert.deepEqual(response.body.items.map((item) => item._id), ["bottle"]);
+  response = await callSearch("bottle");
+  assert.deepEqual(response.body.items.map((item) => item._id), ["bottle"]);
+  response = await callSearch("qzxv nonsense");
+  assert.deepEqual(response.body.items, []);
+  mockedItems.set("far", { _id: "far", title: "Black Wallet", status: "ACTIVE" });
+  distances = [0.9, 0.3];
+  response = await callSearch("walet");
+  assert.deepEqual(response.body.items.map((item) => item._id), ["far"]);
+  assert.equal(response.body.items[0].distance, 0.3);
 
   console.log("Semantic search distance filtering and ranking checks passed.");
 })().catch((error) => {

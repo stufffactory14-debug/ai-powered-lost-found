@@ -12,6 +12,7 @@
     "verify:chroma:item": "node scripts/verify-chroma-item.js",
     "test:item-search-route": "node scripts/test-item-search-route.js",
     "test:item-search-relevance": "node scripts/test-item-search-relevance.js",
+    "test:item-text-matching": "node scripts/test-item-text-matching.js",
     "test:item-categorization": "node scripts/test-item-categorization.js",
     "test:item-categorization:real": "node scripts/test-item-categorization-real.js",
     "test:item-creation-categorization": "node scripts/test-item-creation-categorization.js",
