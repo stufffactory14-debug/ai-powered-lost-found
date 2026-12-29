@@ -1,6 +1,9 @@
+import Icon from "./Icon";
+
 export default function SearchProgress({ children }) {
   return (
-    <div className="scan-status mt-6 grid justify-items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-7 text-sm font-medium text-slate-700" role="status">
+    <div className="scan-status surface mt-4 grid justify-items-center gap-3 px-4 py-6 text-center text-sm font-medium text-slate-700" role="status">
+      <span className="icon-tile"><Icon name="scan" /></span>
       <span className="scan-track" aria-hidden="true" />
       {children}
     </div>

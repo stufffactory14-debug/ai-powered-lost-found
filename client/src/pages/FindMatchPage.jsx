@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import SearchProgress from "../components/SearchProgress";
 import api from "../lib/axios";
 
@@ -16,7 +17,7 @@ function MatchCard({ item }) {
     : "bg-emerald-100 text-emerald-800";
 
   return (
-    <article className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+    <article className="overflow-hidden rounded-lg border border-slate-200 bg-panel shadow-sm">
       {typeof safeItem.imageUrl === "string" && safeItem.imageUrl.trim() && (
         <img alt={title} className="h-52 w-full object-cover" src={safeItem.imageUrl} />
       )}
@@ -50,6 +51,7 @@ function MatchCard({ item }) {
 }
 
 function FindMatchPage({ ItemCard = MatchCard }) {
+  const reduced = useReducedMotion();
   const fileInputRef = useRef(null);
   const [image, setImage] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
@@ -129,12 +131,19 @@ function FindMatchPage({ ItemCard = MatchCard }) {
     }
   }
 
+  const feedbackMotion = {
+    initial: { opacity: reduced ? 1 : 0, y: reduced ? 0 : 8 },
+    animate: { opacity: 1, y: 0 },
+    exit: { opacity: 0 },
+    transition: { duration: reduced ? 0 : .24 },
+  };
+
   return (
-    <div className="mt-6">
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
-        <h2 className="text-xl font-bold tracking-tight text-slate-900">Find a match by image</h2>
-        <p className="mt-2 text-slate-600">Upload a photo to find visually similar lost or found items.</p>
-        <form className="mt-6" onSubmit={handleSubmit}>
+    <div className="p-4 sm:p-6">
+      <section>
+        <h2 className="text-lg font-bold tracking-tight">Find a match by image</h2>
+        <p className="mt-1 text-sm text-slate-600">Upload a clear photo to find visually similar items.</p>
+        <form className="mt-4" onSubmit={handleSubmit}>
           <label className="block text-sm font-medium text-slate-700" htmlFor="match-image">Image</label>
           <input
             accept="image/jpeg,image/png"
@@ -148,29 +157,34 @@ function FindMatchPage({ ItemCard = MatchCard }) {
 
           {previewUrl && (
             <div className="upload-preview mt-5 max-w-md" key={previewUrl}>
-              <img alt="Selected image preview" className="h-48 w-full rounded-xl border border-slate-200 bg-slate-50 object-contain" src={previewUrl} />
+              <img alt="Selected image preview" className="h-48 w-full rounded-xl border border-slate-200 bg-workspace object-contain" src={previewUrl} />
               <button className="mt-3 rounded border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700" onClick={removeImage} type="button">
                 Remove image
               </button>
             </div>
           )}
 
-          {error && <p className="mt-4 rounded bg-red-50 p-3 text-sm text-red-700" role="alert">{error}</p>}
-          <button className="mt-6 rounded-xl bg-indigo-600 px-6 py-3 font-semibold text-white hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-300" disabled={isLoading || !image} type="submit">
+          <AnimatePresence initial={false} mode="popLayout">{error && <motion.p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert" {...feedbackMotion}>{error}</motion.p>}</AnimatePresence>
+          <button className="btn-primary mt-4 w-full sm:w-auto" disabled={isLoading || !image} type="submit">
             {isLoading ? "Finding matches..." : "Find matches"}
           </button>
         </form>
       </section>
 
-      {isLoading && <SearchProgress>Comparing your image with active reports…</SearchProgress>}
+      <AnimatePresence initial={false} mode="popLayout">
+      {isLoading && <motion.div key="loading" {...feedbackMotion}><SearchProgress>Comparing your image with active reports…</SearchProgress></motion.div>}
       {!isLoading && hasSearched && !error && items.length === 0 && (
-        <p className="empty-entry mt-8 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-600">No possible matches found. Try another image.</p>
+        <motion.p className="mt-4 rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600" key="empty" {...feedbackMotion}>No possible matches found. Try another image.</motion.p>
       )}
       {!isLoading && items.length > 0 && (
-        <section aria-label="Possible image matches" className="result-list mt-8 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-          {items.map((item, index) => <ItemCard item={item} key={item?._id || `image-match-${index}`} />)}
-        </section>
+        <motion.section aria-label="Possible image matches" className="mt-5" key="results" {...feedbackMotion}>
+          <h2 className="mb-3 text-lg font-bold tracking-tight">Possible matches <span className="text-sm font-medium text-slate-500">({items.length})</span></h2>
+          <div className="result-list grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {items.map((item, index) => <ItemCard index={index} item={item} key={item?._id || `image-match-${index}`} />)}
+          </div>
+        </motion.section>
       )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -63,7 +63,7 @@ export default function LandingPage() {
     <main className="landing" ref={landing}>
       <section className="landing-hero site-width">
         <div className="hero-copy">
-          <p className="product-label">Lost &amp; Found / Recovery Desk</p>
+          <p className="product-label">Lost &amp; Found</p>
           <h1>Missing things.<br /><em>Found again.</em></h1>
           <p className="hero-description">Report a loss, share a discovery, or search by description and photo. Follow a possible match all the way to a verified return.</p>
           <div className="flex flex-wrap gap-3">

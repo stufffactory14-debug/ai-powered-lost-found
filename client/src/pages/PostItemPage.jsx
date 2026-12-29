@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import Icon from "../components/Icon";
 import api from "../lib/axios";
 import { ITEM_CATEGORIES } from "../constants/itemCategories";
 
@@ -96,43 +97,43 @@ function PostItemPage() {
   }
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8">
-      <header className="mb-6 border-b border-slate-200 pb-5">
-        <p className="product-label">Item report</p>
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900">{form.type === "FOUND" ? "Report a found item" : "Report a lost item"}</h1>
-        <p className="mt-2 text-sm text-slate-600">Include details that someone else would recognize.</p>
+    <main className="page-frame max-w-4xl">
+      <header className="mb-5 flex items-start gap-3 sm:mb-6">
+        <span className="icon-tile mt-0.5" data-tone={form.type === "FOUND" ? "success" : "amber"}><Icon name={form.type === "FOUND" ? "found" : "lost"} /></span>
+        <div><h1 className="page-title">{form.type === "FOUND" ? "Report a found item" : "Report a lost item"}</h1><p className="mt-2 text-sm leading-6 text-slate-600">Include details that someone else would recognize.</p></div>
       </header>
-      <form className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8" onSubmit={handleSubmit}>
+      <form className="surface p-4 sm:p-6" onSubmit={handleSubmit}>
         {error && <p className="mt-4 rounded bg-red-50 p-3 text-sm text-red-700" role="alert">{error}</p>}
         {success && <p className="feedback-entry mt-4 rounded-lg bg-green-50 p-3 text-sm text-green-700" role="status">{success}</p>}
 
-        <label className="mt-5 block text-sm font-medium text-slate-700" htmlFor="item-title">Title</label>
-        <input className="mt-1 w-full rounded border border-slate-300 px-3 py-2" id="item-title" name="title" onChange={updateField} value={form.title} />
+        <label className="block text-sm font-medium text-slate-700" htmlFor="item-title">Title</label>
+        <input className="field mt-1" id="item-title" name="title" onChange={updateField} value={form.title} />
 
         <label className="mt-4 block text-sm font-medium text-slate-700" htmlFor="item-description">Description</label>
-        <textarea className="mt-1 w-full rounded border border-slate-300 px-3 py-2" id="item-description" name="description" onChange={updateField} rows="4" value={form.description} />
+        <textarea className="field mt-1" id="item-description" name="description" onChange={updateField} rows="4" value={form.description} />
 
-        <label className="mt-4 block text-sm font-medium text-slate-700" htmlFor="item-category">Category</label>
-        <select className="mt-1 w-full rounded border border-slate-300 px-3 py-2" id="item-category" name="category" onChange={updateField} required value={form.category}><option value="">Select a category</option>{ITEM_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</select>
+        <div className="grid gap-x-3 sm:grid-cols-2">
+        <div className="min-w-0"><label className="mt-4 block text-sm font-medium text-slate-700" htmlFor="item-category">Category</label>
+        <select className="field mt-1" id="item-category" name="category" onChange={updateField} required value={form.category}><option value="">Select a category</option>{ITEM_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</select></div>
 
-        <label className="mt-4 block text-sm font-medium text-slate-700" htmlFor="item-type">Type</label>
-        <select className="mt-1 w-full rounded border border-slate-300 px-3 py-2" id="item-type" name="type" onChange={updateField} value={form.type}>
+        <div className="min-w-0"><label className="mt-4 block text-sm font-medium text-slate-700" htmlFor="item-type">Type</label>
+        <select className="field mt-1" id="item-type" name="type" onChange={updateField} value={form.type}>
           <option value="LOST">Lost</option>
           <option value="FOUND">Found</option>
-        </select>
+        </select></div></div>
 
         <label className="mt-4 block text-sm font-medium text-slate-700" htmlFor="item-location">Location</label>
-        <input className="mt-1 w-full rounded border border-slate-300 px-3 py-2" id="item-location" name="location" onChange={updateField} value={form.location} />
+        <input className="field mt-1" id="item-location" name="location" onChange={updateField} value={form.location} />
 
         <label className="mt-4 block text-sm font-medium text-slate-700" htmlFor="item-verification-question">Verification question <span className="font-normal text-slate-500">(optional)</span></label>
-        <input className="mt-1 w-full rounded border border-slate-300 px-3 py-2" id="item-verification-question" name="verificationQuestion" onChange={updateField} value={form.verificationQuestion} />
+        <input className="field mt-1" id="item-verification-question" name="verificationQuestion" onChange={updateField} value={form.verificationQuestion} />
 
         <label className="mt-4 block text-sm font-medium text-slate-700" htmlFor="item-image">Image <span className="font-normal text-slate-500">(optional)</span></label>
-        <input accept="image/jpeg,image/png" className="mt-1 block w-full text-sm text-slate-600" id="item-image" onChange={handleImageChange} ref={imageInputRef} type="file" />
+        <input accept="image/jpeg,image/png" className="mt-1 block w-full min-w-0 rounded-lg border border-dashed border-slate-300 bg-workspace p-2.5 text-sm text-slate-600" id="item-image" onChange={handleImageChange} ref={imageInputRef} type="file" />
         <p className="mt-1 text-xs text-slate-500">JPEG or PNG, up to 5 MB.</p>
         {previewUrl && (
           <figure className="upload-preview mt-4 max-w-xs" key={previewUrl}>
-            <img alt="Selected report image preview" className="h-40 w-full rounded-lg border border-slate-200 bg-slate-50 object-contain" src={previewUrl} />
+            <img alt="Selected report image preview" className="h-40 w-full rounded-lg border border-slate-200 bg-workspace object-contain" src={previewUrl} />
             <figcaption className="mt-2 break-all text-xs text-slate-600">{image?.name}</figcaption>
           </figure>
         )}

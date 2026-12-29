@@ -1,22 +1,26 @@
 import { Link } from "react-router-dom";
+import Icon from "./Icon";
 
 export default function AuthShell({ children, mode }) {
   const isLogin = mode === "login";
   return (
-    <main className="auth-layout page-entry mx-auto grid max-w-6xl items-stretch gap-0 px-6 py-10 sm:py-16 lg:grid-cols-[.9fr_1fr]">
-      <section className="hidden flex-col justify-between rounded-l-xl bg-[#112c24] p-10 text-white lg:flex">
-        <Link className="site-brand" to="/"><span aria-hidden="true" className="brand-mark" />Recovery Desk</Link>
-        <div className="my-10 max-w-sm">
-          <p className="font-mono text-xs font-medium uppercase tracking-wide text-indigo-200">Lost &amp; Found</p>
-          <p className="mt-4 font-serif text-5xl leading-[1.05] tracking-tight">A way back to what’s missing.</p>
-          <p className="mt-5 leading-7 text-emerald-50/75">Browse active reports, compare potential matches, and track requests from claim to return.</p>
+    <main className="auth-layout page-entry site-width mx-auto grid max-w-5xl content-center py-5 sm:py-9 md:grid-cols-[.95fr_1fr]">
+      <section className="auth-panel hidden flex-col justify-between gap-5 rounded-l-xl p-7 md:flex lg:p-9">
+        <div>
+          <div className="grid size-11 place-items-center rounded-lg border border-blue-300/25 bg-blue-400/15 text-blue-200"><Icon name="scan" size={24} /></div>
+          <p className="mt-6 max-w-xs text-3xl leading-[1.08] font-bold tracking-tight lg:text-4xl">A way back to what’s missing.</p>
+          <ul className="mt-6 grid gap-3 text-sm text-slate-300">
+            <li className="flex items-center gap-3"><Icon className="text-blue-200" name="browse" size={17} /> Browse active lost and found reports</li>
+            <li className="flex items-center gap-3"><Icon className="text-blue-200" name="scan" size={17} /> Compare matches by description or photo</li>
+            <li className="flex items-center gap-3"><Icon className="text-blue-200" name="lock" size={17} /> Track claims through a confirmed return</li>
+          </ul>
         </div>
-        <Link className="w-fit text-sm font-semibold text-indigo-200 hover:underline" to="/">Back to home <span aria-hidden="true">↗</span></Link>
+        <Link className="flex w-fit items-center gap-2 text-sm font-semibold text-indigo-200 hover:underline" to="/"><Icon name="back" size={16} /> Back to home</Link>
       </section>
-      <section className="flex justify-center rounded-xl border border-slate-200 bg-white p-6 shadow-sm sm:p-10 lg:rounded-l-none">
+      <section className="surface flex justify-center p-5 sm:p-8 md:rounded-l-none lg:p-10">
         <div className="w-full max-w-md">
-          <h1 className="text-3xl font-bold tracking-tight text-slate-900">{isLogin ? "Sign in to your account" : "Create your account"}</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-600">{isLogin ? "Open your reports, searches, and recovery requests." : "Create an account to report lost or found items and request a return."}</p>
+          <h1 className="page-title">{isLogin ? "Sign in" : "Create your account"}</h1>
+          <p className="mt-2 text-sm leading-6 text-slate-600">{isLogin ? "Open your reports, searches, and recovery requests." : "Report lost or found items and request a return."}</p>
           {children}
         </div>
       </section>

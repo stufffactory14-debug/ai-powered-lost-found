@@ -29,18 +29,18 @@ function Navigation() {
   }
 
   return (
-    <header className="border-b border-[#dce4db] bg-[#f8f7ef] px-6 py-4">
-      <nav aria-label="Main navigation" className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4">
+    <header className="public-nav">
+      <nav aria-label="Main navigation" className="site-width flex min-h-16 flex-wrap items-center justify-between gap-x-3 gap-y-2 py-2">
         <Link className="site-brand text-slate-900" to="/"><span aria-hidden="true" className="brand-mark" />Recovery Desk</Link>
-        <div className="flex flex-wrap items-center gap-4 text-sm font-medium text-slate-600">
+        <div className="flex flex-wrap items-center gap-3 text-sm font-medium text-slate-700 sm:gap-5">
           {isAuthenticated ? (
             <>
-              <Link to="/dashboard">Dashboard</Link><Link to="/browse">Browse</Link><Link to="/search">Semantic search</Link>
+              <Link to="/dashboard">Dashboard</Link><Link to="/browse">Browse</Link><Link to="/search">AI Search</Link>
               <button className="cursor-pointer" onClick={handleLogout} type="button">Logout</button>
             </>
           ) : (
             <>
-              <Link className="hidden sm:inline" to="/search">AI search</Link>
+              <Link className="hidden sm:inline" to="/search">AI Search</Link>
               <Link to="/login">Sign in</Link>
               <Link className="btn-primary" to="/signup">Sign up</Link>
             </>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import Icon from "../components/Icon";
 import api from "../lib/axios";
 import ResultSkeleton from "../components/ResultSkeleton";
 import useAuth from "../context/useAuth";
@@ -68,19 +69,20 @@ function ItemDetailsPage() {
   const canClaim = Boolean(user) && item.type === "FOUND" && item.status === "ACTIVE" && !isOwner;
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8">
-      <Link className="text-sm font-medium text-indigo-700" to="/browse">← Back to browse</Link>
-      <article className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        {item.imageUrl && <img alt={item.title} className="max-h-[28rem] w-full bg-slate-100 object-contain" src={item.imageUrl} />}
-        <div className="p-6">
-          <div className="flex justify-between gap-4"><h1 className="text-3xl font-bold text-slate-900">{item.title}</h1><span className="h-fit rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">{item.type}</span></div>
-          <p className="mt-4 leading-7 text-slate-600">{item.description}</p>
+    <main className="page-frame max-w-5xl">
+      <Link className="inline-flex items-center gap-2 text-sm font-semibold text-indigo-700 hover:underline" to="/browse"><Icon name="back" size={16} /> Back to browse</Link>
+      <article className={`surface mt-4 grid overflow-hidden ${item.imageUrl ? "md:grid-cols-[.8fr_1fr]" : ""}`}>
+        {item.imageUrl && <div className="item-card-media grid min-h-40 place-items-center overflow-hidden border-b border-slate-200 md:border-r md:border-b-0"><img alt={item.title} className="max-h-[21rem] w-full object-contain" src={item.imageUrl} /></div>}
+        <div className="min-w-0 p-4 sm:p-6">
+          <span className={`inline-flex rounded-md px-2 py-1 text-xs font-bold ${isRecovery ? "bg-orange-50 text-orange-800" : "bg-emerald-50 text-emerald-800"}`}>{item.type}</span>
+          <h1 className="page-title mt-2">{item.title}</h1>
+          <p className="mt-3 leading-7 break-words text-slate-600">{item.description}</p>
           <dl className="mt-6 grid gap-4 sm:grid-cols-3"><div><dt className="text-xs font-semibold uppercase text-slate-500">Category</dt><dd className="mt-1">{item.category}</dd></div><div><dt className="text-xs font-semibold uppercase text-slate-500">Location</dt><dd className="mt-1">{item.location}</dd></div><div><dt className="text-xs font-semibold uppercase text-slate-500">Status</dt><dd className="mt-1">{item.status}</dd></div></dl>
         </div>
       </article>
 
-      {canRecover && !showRecoveryForm && !claimSubmitted && <button className="mt-6 rounded-lg bg-indigo-600 px-4 py-2 text-white" onClick={() => setShowRecoveryForm(true)} type="button">I Found This Item</button>}
-      {(canClaim || (canRecover && showRecoveryForm)) && !claimSubmitted && <section className="mt-6 rounded-2xl border border-indigo-100 bg-white p-6 shadow-sm" aria-labelledby="claim-heading">
+      {canRecover && !showRecoveryForm && !claimSubmitted && <button className="btn-primary mt-4" onClick={() => setShowRecoveryForm(true)} type="button">I Found This Item</button>}
+      {(canClaim || (canRecover && showRecoveryForm)) && !claimSubmitted && <section className="surface mt-4 p-4 sm:p-6" aria-labelledby="claim-heading">
         <h2 className="text-xl font-semibold text-slate-900" id="claim-heading">{isRecovery ? "Send a recovery request" : "Submit a Claim"}</h2>
         {isRecovery ? <p className="mt-2 text-sm text-slate-600">Tell the report creator where or how you found the item.</p> : typeof item.verificationQuestion === "string" && item.verificationQuestion.trim()
           ? <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">Owner’s verification question</p><p className="mt-2 text-sm text-slate-800">{item.verificationQuestion}</p></div>
