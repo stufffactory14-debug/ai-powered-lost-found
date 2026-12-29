@@ -103,10 +103,21 @@ function locationMetadata({ stateId, cityId }) {
   return { stateId, cityId };
 }
 
+function vectorMetadata(item, kind) {
+  const revision = item[`${kind}IndexRevision`];
+  return {
+    type: item.type,
+    category: item.category,
+    ...(kind === "text" ? { location: item.location } : {}),
+    ...locationMetadata(item),
+    ...(revision ? { revision } : {}),
+  };
+}
+
 function chromaLocationFilter({ stateId, cityId }) {
   if (!stateId) return {};
   const state = { stateId: { $eq: stateId } };
   return { where: cityId ? { $and: [state, { cityId: { $eq: cityId } }] } : state };
 }
 
-module.exports = { locationCatalog, parseLocationSelection, parseReportLocation, locationMetadata, chromaLocationFilter };
+module.exports = { locationCatalog, parseLocationSelection, parseReportLocation, locationMetadata, vectorMetadata, chromaLocationFilter };

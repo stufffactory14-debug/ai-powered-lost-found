@@ -30,11 +30,13 @@ const itemSchema = new mongoose.Schema(
     },
     acceptedClaimId: { type: mongoose.Schema.Types.ObjectId, ref: "Claim", select: false },
     requestRevision: { type: Number, select: false },
+    editRevision: Number,
     handoverCompletedAt: Date,
     imageUrl: {
       type: String,
       trim: true,
     },
+    imagePublicId: { type: String, select: false },
     location: {
       type: String,
       required: true,
@@ -54,6 +56,9 @@ const itemSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    indexLeaseUntil: { type: Date, select: false },
+    textIndexRevision: Number,
+    textIndexOperation: { type: String, enum: ["EMBED", "METADATA"] },
     textIndexStatus: {
       type: String,
       enum: ["PENDING", "SUCCEEDED", "FAILED"],
@@ -74,6 +79,8 @@ const itemSchema = new mongoose.Schema(
       type: String,
       select: false,
     },
+    imageIndexRevision: Number,
+    imageIndexOperation: { type: String, enum: ["EMBED", "METADATA", "DELETE"] },
     imageIndexStatus: {
       type: String,
       enum: ["NOT_APPLICABLE", "PENDING", "SUCCEEDED", "FAILED"],

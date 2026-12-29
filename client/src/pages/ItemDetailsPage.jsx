@@ -45,9 +45,11 @@ function ItemDetailsPage() {
     setClaimError("");
     setClaimSuccess("");
     try {
-      await api.post("/claims", item.type === "LOST"
-        ? { itemId: id, kind: "RECOVERY_REQUEST", finderMessage: trimmedAnswer }
-        : { itemId: id, verificationAnswer: trimmedAnswer });
+      await api.post("/claims", {
+        itemId: id,
+        reportRevision: item.editRevision ?? 0,
+        ...(item.type === "LOST" ? { kind: "RECOVERY_REQUEST", finderMessage: trimmedAnswer } : { verificationAnswer: trimmedAnswer }),
+      });
       setClaimSuccess("Your request was submitted and is pending review.");
       setClaimSubmitted(true);
       setAnswer("");

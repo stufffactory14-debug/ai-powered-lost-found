@@ -70,6 +70,9 @@ async function createClaim(req, res) {
         if (!await Item.findById(itemId, null, { session })) throw workflowError(404, "Item not found.");
         throw workflowError(400, "Requests require an active report of the matching type from another user.");
       }
+      if ((req.body.reportRevision ?? 0) !== (item.editRevision ?? 0)) {
+        throw workflowError(409, "This report has changed. Reload the details before sending your request.");
+      }
       if (await Claim.findOne({ itemId, claimedBy: req.userId, status: "PENDING" }, null, { session })) {
         throw workflowError(409, "You already have a pending request for this item.");
       }

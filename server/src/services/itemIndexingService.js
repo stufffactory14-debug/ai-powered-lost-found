@@ -1,6 +1,8 @@
 const Item = require("../models/Item");
 const { indexItemText } = require("./itemEmbeddingService");
 const { indexItemImage } = require("./itemImageEmbeddingService");
+const { getExistingTextCollection, getImageCollection } = require("../config/chroma");
+const { vectorMetadata } = require("./itemLocationService");
 
 const DEFAULT_MAX_RETRIES = 3;
 const MAX_ALLOWED_RETRIES = 10;
@@ -29,96 +31,130 @@ function failureCode(error, operation) {
   return `${operation}_UNAVAILABLE`;
 }
 
-async function persistItem(item, update) {
-  Object.assign(item, update);
+// Store the work in the same MongoDB write as the edit, before contacting providers.
+function planEditIndexes(item, changes) {
+  const revision = (item.editRevision || 0) + 1;
+  const metadataChanged = ["category", "location", "stateId", "cityId"].some((key) => key in changes);
+  const operations = {};
+  if ("title" in changes || "description" in changes) operations.text = "EMBED";
+  else if (metadataChanged) operations.text = "METADATA";
+  if ("imageUrl" in changes) operations.image = changes.imageUrl ? "EMBED" : "DELETE";
+  else if (metadataChanged && item.imageUrl) operations.image = "METADATA";
 
-  if (typeof item.save === "function") {
-    await item.save();
-    return;
+  const updates = {};
+  const kinds = [];
+  for (const [kind, operation] of Object.entries(operations)) {
+    const prefix = `${kind}Index`;
+    // A metadata edit cannot make an earlier failed replacement valid.
+    // Leave its original embedding job for the bounded recovery command.
+    if (operation === "METADATA" && item[`${prefix}Operation`] === "EMBED"
+      && item[`${prefix}Status`] !== "SUCCEEDED") continue;
+    updates[`${prefix}Revision`] = revision;
+    updates[`${prefix}Operation`] = operation;
+    updates[`${prefix}Attempts`] = 0;
+    updates[`${prefix}Status`] = "PENDING";
+    updates[`${prefix}LastErrorCode`] = null;
+    updates[`${prefix}edAt`] = null;
+    updates[`${prefix}LastAttemptAt`] = null;
+    kinds.push(kind);
   }
-
-  if (item._id && typeof Item.updateOne === "function") {
-    await Item.updateOne({ _id: item._id }, { $set: update });
-  }
+  return { updates, kinds };
 }
 
-async function runTextIndex(item, { force = false } = {}) {
-  if (!isEligible(item.textIndexStatus, item.textIndexAttempts, force)) {
-    return { status: item.textIndexStatus || "PENDING", skipped: true };
+async function syncVector(item, kind, operation) {
+  if (operation === "EMBED") {
+    return kind === "text" ? indexItemText(item) : indexItemImage(item);
   }
 
-  const attempts = (Number(item.textIndexAttempts) || 0) + 1;
-  await persistItem(item, {
-    textIndexStatus: "PENDING",
-    textIndexAttempts: attempts,
-    textIndexLastAttemptAt: new Date(),
-    textIndexLastErrorCode: undefined,
-  });
+  const collection = kind === "text" ? await getExistingTextCollection() : await getImageCollection();
+  const ids = [String(item._id)];
+  if (operation === "DELETE") return collection.delete({ ids });
 
-  try {
-    await indexItemText(item);
-    await persistItem(item, {
-      textIndexStatus: "SUCCEEDED",
-      textIndexedAt: new Date(),
-      textIndexLastErrorCode: undefined,
-    });
-    return { status: "SUCCEEDED", attempts };
-  } catch (error) {
-    const code = failureCode(error, "TEXT_INDEX");
-    await persistItem(item, {
-      textIndexStatus: "FAILED",
-      textIndexLastErrorCode: code,
-    });
-    console.error("Item text indexing failed:", code);
-    return { status: "FAILED", attempts, errorCode: code };
+  // Chroma silently ignores updates to missing IDs. Schedule missing vectors
+  // for repair instead of reporting success or embedding during a location edit.
+  const existing = await collection.get({ ids, include: ["metadatas"] });
+  if (!existing.ids.includes(ids[0])) {
+    throw Object.assign(new Error("Missing vector"), { code: "VECTOR_MISSING" });
   }
+  await collection.update({ ids, metadatas: [vectorMetadata(item, kind)] });
 }
 
-async function runImageIndex(item, { force = false } = {}) {
-  if (!item.imageUrl) {
-    if (item.imageIndexStatus !== "NOT_APPLICABLE") {
-      await persistItem(item, {
-        imageIndexStatus: "NOT_APPLICABLE",
-        imageIndexLastErrorCode: undefined,
-      });
+function noActiveIndexLease() {
+  return { $or: [{ indexLeaseUntil: null }, { indexLeaseUntil: { $lte: new Date() } }] };
+}
+
+async function runIndex(item, kind, { force = false } = {}) {
+  const prefix = `${kind}Index`;
+  const status = item[`${prefix}Status`];
+  const operation = item[`${prefix}Operation`] || "EMBED";
+  const previous = item[`${prefix}Attempts`] || 0;
+  const revision = item[`${prefix}Revision`] ?? null;
+  if (kind === "image" && !item.imageUrl && operation !== "DELETE") {
+    if (status !== "NOT_APPLICABLE") {
+      await Item.updateOne({ _id: item._id, imageIndexRevision: revision }, { $set: { imageIndexStatus: "NOT_APPLICABLE" } });
+      item.imageIndexStatus = "NOT_APPLICABLE";
     }
     return { status: "NOT_APPLICABLE", skipped: true };
   }
-
-  if (!isEligible(item.imageIndexStatus, item.imageIndexAttempts, force)) {
-    return { status: item.imageIndexStatus || "PENDING", skipped: true };
+  if ((status === "NOT_APPLICABLE" && operation === "DELETE") || !isEligible(status, previous, force)) {
+    return { status, skipped: true };
   }
 
-  const attempts = (Number(item.imageIndexAttempts) || 0) + 1;
-  await persistItem(item, {
-    imageIndexStatus: "PENDING",
-    imageIndexAttempts: attempts,
-    imageIndexLastAttemptAt: new Date(),
-    imageIndexLastErrorCode: undefined,
-  });
+  // A stale maintenance snapshot cannot overwrite a newer edit. The lease
+  // expires if the process stops between the provider call and final write.
+  const indexKey = { _id: item._id, [`${prefix}Revision`]: revision };
+  const attempts = previous + 1;
+  const indexLeaseUntil = new Date(Date.now() + 5 * 60_000);
+  const start = {
+    [`${prefix}Status`]: "PENDING",
+    [`${prefix}Attempts`]: attempts,
+    [`${prefix}LastAttemptAt`]: new Date(),
+    [`${prefix}LastErrorCode`]: null,
+  };
+  const locked = await Item.updateOne({
+    ...indexKey,
+    editRevision: item.editRevision ?? null,
+    [`${prefix}Attempts`]: previous || { $in: [0, null] },
+    ...noActiveIndexLease(),
+  }, { $set: { ...start, indexLeaseUntil } });
+  if (!locked.matchedCount) return { status: "PENDING", skipped: true };
+  Object.assign(item, start);
 
+  const finish = {};
+  let result;
   try {
-    await indexItemImage(item);
-    await persistItem(item, {
-      imageIndexStatus: "SUCCEEDED",
-      imageIndexedAt: new Date(),
-      imageIndexLastErrorCode: undefined,
-    });
-    return { status: "SUCCEEDED", attempts };
+    await syncVector(item, kind, operation);
+    result = { status: operation === "DELETE" ? "NOT_APPLICABLE" : "SUCCEEDED", attempts };
+    if (operation !== "DELETE") finish[`${prefix}edAt`] = new Date();
   } catch (error) {
-    const code = failureCode(error, "IMAGE_INDEX");
-    await persistItem(item, {
-      imageIndexStatus: "FAILED",
-      imageIndexLastErrorCode: code,
-    });
-    console.error("Item image indexing failed:", code);
-    return { status: "FAILED", attempts, errorCode: code };
+    const code = failureCode(error, `${kind.toUpperCase()}_INDEX`);
+    if (error.code === "VECTOR_MISSING") finish[`${prefix}Operation`] = "EMBED";
+    finish[`${prefix}LastErrorCode`] = code;
+    result = { status: "FAILED", attempts, errorCode: code };
+    console.error("Item indexing failed:", code);
   }
+  finish[`${prefix}Status`] = result.status;
+  const saved = await Item.updateOne(
+    { ...indexKey, indexLeaseUntil },
+    { $set: finish, $unset: { indexLeaseUntil: 1 } },
+  );
+  if (!saved.matchedCount) return { status: "PENDING", skipped: true };
+  Object.assign(item, finish);
+  return result;
+}
+
+function runTextIndex(item, options) {
+  return runIndex(item, "text", options);
+}
+
+function runImageIndex(item, options) {
+  return runIndex(item, "image", options);
 }
 
 async function indexItem(item, options = {}) {
-  const text = await runTextIndex(item, options);
-  const image = await runImageIndex(item, options);
+  const { kinds = ["text", "image"] } = options;
+  const text = kinds.includes("text") ? await runTextIndex(item, options) : { status: item.textIndexStatus, skipped: true };
+  const image = kinds.includes("image") ? await runImageIndex(item, options) : { status: item.imageIndexStatus, skipped: true };
   return { text, image };
 }
 
@@ -132,6 +168,8 @@ module.exports = {
   DEFAULT_MAX_RETRIES,
   MAX_ALLOWED_RETRIES,
   getMaxRetries,
+  noActiveIndexLease,
+  planEditIndexes,
   indexItem,
   indexExistingItem,
   retryItemIndexing,

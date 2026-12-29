@@ -14,7 +14,7 @@ async function runBackfill() {
     const items = await Item.find({
       imageUrl: { $exists: true, $type: "string", $ne: "" },
     })
-      .select("_id imageUrl type category")
+      .select("_id imageUrl type category stateId cityId imageIndexRevision")
       .sort({ createdAt: 1 })
       .lean();
 

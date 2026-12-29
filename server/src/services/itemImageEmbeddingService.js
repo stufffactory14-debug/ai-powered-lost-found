@@ -3,7 +3,7 @@ const {
   generateImageEmbedding,
 } = require("../config/gemini");
 const { getImageCollection } = require("../config/chroma");
-const { locationMetadata } = require("./itemLocationService");
+const { vectorMetadata } = require("./itemLocationService");
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_IMAGE_MIME_TYPES = ["image/jpeg", "image/png"];
@@ -82,7 +82,7 @@ async function indexItemImage(item) {
   await collection.upsert({
     ids: [itemId],
     embeddings: [embedding],
-    metadatas: [{ type: item.type, category: item.category, ...locationMetadata(item) }],
+    metadatas: [vectorMetadata(item, "image")],
   });
 
   return { itemId, collection: process.env.CHROMA_IMAGE_COLLECTION || "lost_found_image_embeddings" };

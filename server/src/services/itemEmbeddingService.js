@@ -3,7 +3,7 @@ const {
   generateEmbedding,
 } = require("../config/gemini");
 const { getTextCollection } = require("../config/chroma");
-const { locationMetadata } = require("./itemLocationService");
+const { vectorMetadata } = require("./itemLocationService");
 
 function buildItemText({ title, description }) {
   return `Title: ${title}\nDescription: ${description}`.trim();
@@ -24,12 +24,7 @@ async function indexItemText(item) {
     ids: [itemId],
     embeddings: [embedding],
     documents: [document],
-    metadatas: [{
-      type: item.type,
-      category: item.category,
-      location: item.location,
-      ...locationMetadata(item),
-    }],
+    metadatas: [vectorMetadata(item, "text")],
   });
 
   return { itemId, collection: process.env.CHROMA_TEXT_COLLECTION };

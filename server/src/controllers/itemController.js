@@ -4,7 +4,8 @@ const { locationCatalog, parseLocationSelection, parseReportLocation, chromaLoca
 const { newestFirst, parseItemPage, encodeItemCursor } = require("../services/itemPagination");
 const Item = require("../models/Item");
 const Claim = require("../models/Claim");
-const { cloudinary, isCloudinaryConfigured } = require("../config/cloudinary");
+const { isCloudinaryConfigured } = require("../config/cloudinary");
+const { uploadImage, discardUnusedImage } = require("../services/reportImageService");
 const { ALLOWED_IMAGE_MIME_TYPES } = require("../services/itemImageEmbeddingService");
 const { indexItem } = require("../services/itemIndexingService");
 const {
@@ -29,24 +30,6 @@ const DEFAULT_SEARCH_MAX_DISTANCE = 0.75;
 const DEFAULT_IMAGE_SEARCH_LIMIT = 10;
 const MAX_IMAGE_SEARCH_LIMIT = 50;
 const DEFAULT_IMAGE_SEARCH_MAX_DISTANCE = 0.75;
-
-function uploadImage(buffer) {
-  return new Promise((resolve, reject) => {
-    const stream = cloudinary.uploader.upload_stream(
-      { resource_type: "image", folder: "lost-and-found" },
-      (error, result) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-
-        resolve(result.secure_url);
-      },
-    );
-
-    stream.end(buffer);
-  });
-}
 
 function hasRequiredFields(...fields) {
   return fields.every((field) => typeof field === "string" && field.trim());
@@ -89,6 +72,8 @@ async function createItem(req, res) {
     });
   }
 
+  let upload;
+  let item;
   try {
     let itemCategory = submittedCategory;
 
@@ -101,8 +86,6 @@ async function createItem(req, res) {
       // A valid user category remains the safe fallback when Gemini is unavailable.
     }
 
-    let imageUrl;
-
     if (req.file) {
       if (!isCloudinaryConfigured()) {
         return res.status(500).json({
@@ -111,10 +94,11 @@ async function createItem(req, res) {
         });
       }
 
-      imageUrl = await uploadImage(req.file.buffer);
+      upload = await uploadImage(req.file.buffer);
     }
 
-    const item = await Item.create({
+    const imageUrl = upload?.imageUrl;
+    item = await Item.create({
       title,
       description,
       category: itemCategory,
@@ -122,6 +106,7 @@ async function createItem(req, res) {
       ...reportLocation.fields,
       verificationQuestion,
       imageUrl,
+      imagePublicId: upload?.imagePublicId,
       userId: req.userId,
       textIndexStatus: "PENDING",
       imageIndexStatus: imageUrl ? "PENDING" : "NOT_APPLICABLE",
@@ -141,6 +126,7 @@ async function createItem(req, res) {
     }
 
     const itemData = typeof item.toObject === "function" ? item.toObject() : { ...item };
+    delete itemData.imagePublicId;
     delete itemData.textIndexLastErrorCode;
     delete itemData.imageIndexLastErrorCode;
 
@@ -148,12 +134,13 @@ async function createItem(req, res) {
       success: true,
       item: itemData,
       indexing,
-      message: indexing.text.status === "SUCCEEDED" && indexing.image.status !== "FAILED"
+      message: indexing.text.status === "SUCCEEDED" && ["SUCCEEDED", "NOT_APPLICABLE"].includes(indexing.image.status)
         ? "Item created successfully."
         : "Item created successfully, but indexing requires recovery.",
     });
   } catch (error) {
-    console.error("Item creation failed:", error.message);
+    if (upload && !item) await discardUnusedImage(upload);
+    console.error("Item creation failed:", error.name);
     return res.status(500).json({
       success: false,
       message: "Unable to create item.",
@@ -259,7 +246,17 @@ async function getMyItems(req, res) {
   try {
     const filter = { userId: req.userId, status: req.query.status || "ACTIVE" };
     if (req.query.type) filter.type = req.query.type;
-    const items = await Item.find(filter).sort({ createdAt: -1 });
+    const reports = await Item.find(filter, `${PUBLIC_ITEM_FIELDS} verificationQuestion editRevision handoverCompletedAt`)
+      .sort({ createdAt: -1 });
+    const activeIds = reports.filter((item) => item.status === "ACTIVE").map((item) => item._id);
+    const locked = activeIds.length ? await Claim.distinct("itemId", {
+      itemId: { $in: activeIds }, status: { $in: ["PENDING", "ACCEPTED"] },
+    }) : [];
+    const lockedIds = new Set(locked.map(String));
+    const items = reports.map((item) => ({
+      ...(item.toObject ? item.toObject() : item),
+      canEdit: item.status === "ACTIVE" && !lockedIds.has(String(item._id)),
+    }));
     return res.status(200).json({ success: true, items });
   } catch (error) {
     console.error("Owned item lookup failed:", error.name || "Error");
@@ -318,7 +315,7 @@ async function getItemById(req, res) {
   }
 
   try {
-    const fields = req.userId ? `${PUBLIC_ITEM_FIELDS} verificationQuestion` : PUBLIC_ITEM_FIELDS;
+    const fields = req.userId ? `${PUBLIC_ITEM_FIELDS} verificationQuestion editRevision` : PUBLIC_ITEM_FIELDS;
     const item = await Item.findById(id, fields).populate(safeUserPopulate());
 
     if (!item) {
@@ -362,6 +359,18 @@ function getSearchMaxDistance() {
   return Number.isFinite(configuredDistance) && configuredDistance >= 0
     ? configuredDistance
     : DEFAULT_SEARCH_MAX_DISTANCE;
+}
+
+// Previously indexed reports have no revision on either side. Edited reports
+// must match the specific vector returned, even if a search raced the edit.
+function currentVectorItem(item, kind, metadata) {
+  const data = item.toObject ? item.toObject() : { ...item };
+  const revision = data[`${kind}IndexRevision`];
+  const status = data[`${kind}IndexStatus`];
+  if (revision && (status !== "SUCCEEDED" || revision !== metadata?.revision)) return null;
+  delete data[`${kind}IndexRevision`];
+  delete data[`${kind}IndexStatus`];
+  return data;
 }
 
 async function searchItems(req, res) {
@@ -414,16 +423,16 @@ async function searchItems(req, res) {
       return typeof distance === "number" && Number.isFinite(distance) && distance <= maxDistance;
     });
 
-    const items = await Item.find({ _id: { $in: matchingIds }, ...activeItems }, PUBLIC_ITEM_FIELDS).populate(safeUserPopulate());
+    const items = await Item.find({ _id: { $in: matchingIds }, ...activeItems }, `${PUBLIC_ITEM_FIELDS} textIndexRevision textIndexStatus`).populate(safeUserPopulate());
     const itemsById = new Map(items.map((item) => [item._id.toString(), item]));
     const rankedItems = matchingIds
-      .map((id, index) => {
+      .map((id) => {
         const item = itemsById.get(id);
         if (!item) return null;
 
-        const itemData = typeof item.toObject === "function" ? item.toObject() : item;
         const originalIndex = rankedIds.indexOf(id);
-        return { ...itemData, distance: distances[originalIndex] };
+        const itemData = currentVectorItem(item, "text", result.metadatas?.[0]?.[originalIndex]);
+        return itemData && { ...itemData, distance: distances[originalIndex] };
       })
       .filter(Boolean);
 
@@ -506,7 +515,7 @@ async function searchItemsByImage(req, res) {
     const result = await collection.query({
       queryEmbeddings: [queryEmbedding],
       nResults: limit,
-      include: ["distances"],
+      include: ["metadatas", "distances"],
       ...chromaLocationFilter(selected.fields),
     });
     const rankedIds = result.ids?.[0] || [];
@@ -515,6 +524,7 @@ async function searchItemsByImage(req, res) {
       .map((id, index) => ({
         id: id.toString(),
         distance: distances[index],
+        metadata: result.metadatas?.[0]?.[index],
       }))
       .filter(({ distance }) => typeof distance === "number" && Number.isFinite(distance) && distance <= maxDistance);
 
@@ -526,15 +536,15 @@ async function searchItemsByImage(req, res) {
       _id: { $in: matching.map(({ id }) => id) },
       status: "ACTIVE",
       ...selected.fields,
-    }, PUBLIC_ITEM_FIELDS).populate(safeUserPopulate());
+    }, `${PUBLIC_ITEM_FIELDS} imageIndexRevision imageIndexStatus`).populate(safeUserPopulate());
     const itemsById = new Map(items.map((item) => [item._id.toString(), item]));
     const requesterId = userIdString(req.userId);
     const rankedItems = matching
-      .map(({ id, distance }) => {
+      .map(({ id, distance, metadata }) => {
         const item = itemsById.get(id);
         if (!item || userIdString(item.userId) === requesterId) return null;
-        const itemData = typeof item.toObject === "function" ? item.toObject() : item;
-        return { ...itemData, distance };
+        const itemData = currentVectorItem(item, "image", metadata);
+        return itemData && { ...itemData, distance };
       })
       .filter(Boolean);
 

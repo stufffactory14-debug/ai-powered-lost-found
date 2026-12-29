@@ -12,6 +12,7 @@ let createCalls = [];
 let categorizationCalls = [];
 
 const Item = {
+  updateOne: async () => ({ matchedCount: 1 }),
   schema: { path: () => ({ enumValues: ["LOST", "FOUND"] }) },
   create: async (data) => {
     createCalls.push(data);

@@ -120,6 +120,18 @@ async function callClaim(body, userId = "claimant-1") {
   response = await callClaim({ itemId: "valid-item", verificationAnswer: "x".repeat(501) });
   assert.equal(response.statusCode, 400);
 
+  item.editRevision = 2;
+  for (const reportRevision of [undefined, 1, { $ne: 0 }]) {
+    response = await callClaim({ itemId: "valid-item", verificationAnswer: "old answer", reportRevision });
+    assert.equal(response.statusCode, 409);
+  }
+  response = await callClaim({ itemId: "valid-item", verificationAnswer: "new answer", reportRevision: 2 });
+  assert.equal(response.statusCode, 201);
+  assert.equal(response.body.claim.verificationAnswer, undefined);
+  item.type = "LOST";
+  assert.equal((await callClaim({ ...recovery, reportRevision: 1 })).statusCode, 409);
+  assert.equal((await callClaim({ ...recovery, reportRevision: 2 })).statusCode, 201);
+
   console.log("Claim submission validation, ownership, duplicate, and safe-response checks passed.");
 })().catch((error) => {
   console.error(error.message);

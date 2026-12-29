@@ -12,6 +12,7 @@ const {
   searchItemsByImage,
 } = require("../controllers/itemController");
 const authenticate = require("../middleware/authMiddleware");
+const { editReport } = require("../controllers/reportEditController");
 const upload = require("../middleware/uploadMiddleware");
 const { endpointLimit } = require("../middleware/rateLimit");
 
@@ -25,6 +26,7 @@ router.get("/locations", getItemLocationCatalog);
 router.get("/", getItems);
 router.post("/", authenticate, endpointLimit("ITEM_CREATE", 60, 10, true), upload.single("image"), createItem);
 router.patch("/:id/status", authenticate, resolveMyItem);
+router.patch("/:id", authenticate, endpointLimit("ITEM_EDIT", 60, 20, true), upload.single("image"), editReport);
 router.delete("/:id", authenticate, deleteMyItem);
 router.get("/:id", (req, res, next) => {
   if (req.headers.authorization) return authenticate(req, res, next);

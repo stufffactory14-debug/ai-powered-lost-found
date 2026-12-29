@@ -16,7 +16,7 @@ require.cache[itemPath] = {
   id: itemPath,
   filename: itemPath,
   loaded: true,
-  exports: { updateOne: async () => {} },
+  exports: { updateOne: async () => ({ matchedCount: 1 }) },
 };
 require.cache[textPath] = {
   id: textPath,
