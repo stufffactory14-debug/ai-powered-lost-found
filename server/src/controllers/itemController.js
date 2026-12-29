@@ -1,5 +1,7 @@
 const mongoose = require("mongoose");
 const { mergeTextMatches } = require("../services/itemTextMatchingService");
+const { locationCatalog, parseLocationSelection, parseReportLocation, chromaLocationFilter } = require("../services/itemLocationService");
+const { newestFirst, parseItemPage, encodeItemCursor } = require("../services/itemPagination");
 const Item = require("../models/Item");
 const Claim = require("../models/Claim");
 const { cloudinary, isCloudinaryConfigured } = require("../config/cloudinary");
@@ -18,7 +20,8 @@ const { getExistingTextCollection, getImageCollection } = require("../config/chr
 
 const ITEM_TYPES = ["LOST", "FOUND"];
 const ITEM_STATUSES = ["ACTIVE", "RESOLVED"];
-const PUBLIC_ITEM_FIELDS = "_id title description category type status imageUrl location userId createdAt updatedAt";
+const PUBLIC_ITEM_FIELDS = "_id title description category type status imageUrl location stateId state cityId city area userId createdAt updatedAt";
+const MAX_BROWSE_QUERY_LENGTH = 100;
 const DEFAULT_SEARCH_LIMIT = 10;
 const MAX_SEARCH_LIMIT = 50;
 const MAX_SEARCH_QUERY_LENGTH = 500;
@@ -50,20 +53,25 @@ function hasRequiredFields(...fields) {
 }
 
 async function createItem(req, res) {
+  const body = req.body || {};
   const {
     title,
     description,
     category,
     type,
-    location,
     verificationQuestion,
-  } = req.body || {};
+  } = body;
 
-  if (!hasRequiredFields(title, description, category, type, location)) {
+  if (!hasRequiredFields(title, description, category, type)) {
     return res.status(400).json({
       success: false,
       message: "Title, description, category, type, and location are required.",
     });
+  }
+
+  const reportLocation = parseReportLocation(body);
+  if (reportLocation.error) {
+    return res.status(400).json({ success: false, message: reportLocation.error });
   }
 
   if (!Item.schema.path("type").enumValues.includes(type)) {
@@ -111,7 +119,7 @@ async function createItem(req, res) {
       description,
       category: itemCategory,
       type,
-      location,
+      ...reportLocation.fields,
       verificationQuestion,
       imageUrl,
       userId: req.userId,
@@ -169,29 +177,55 @@ function safeUserPopulate() {
   return { path: "userId", select: "name" };
 }
 
+function getItemLocationCatalog(req, res) {
+  return res.set("Cache-Control", "public, max-age=86400")
+    .json({ success: true, locations: locationCatalog });
+}
+
 async function getItems(req, res) {
-  const { type, category, location, status } = req.query;
+  const { type, category, location, status, q } = req.query;
   const typeError = validateQueryValue(type, ITEM_TYPES, "type");
   const statusError = validateQueryValue(status, ["ACTIVE"], "status");
+  const selected = parseLocationSelection(req.query);
+  const page = parseItemPage(req.query);
+  const keywordError = q !== undefined && (typeof q !== "string" || q.length > MAX_BROWSE_QUERY_LENGTH)
+    ? `q must be a string of ${MAX_BROWSE_QUERY_LENGTH} characters or fewer.`
+    : null;
 
-  if (typeError || statusError) {
+  const error = typeError || statusError || selected.error || page.error || keywordError;
+  if (error) {
     return res.status(400).json({
       success: false,
-      message: typeError || statusError,
+      message: error,
     });
   }
 
-  const filter = { status: "ACTIVE" };
+  const filter = { status: "ACTIVE", ...selected.fields };
   if (type) filter.type = type;
   if (typeof category === "string" && category.trim()) filter.category = category.trim();
   if (typeof location === "string" && location.trim()) filter.location = location.trim();
+  const clauses = [];
+  if (q?.trim()) {
+    // Treat a browse keyword as literal text and search before taking the page.
+    const literal = new RegExp(q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    clauses.push({ $or: ["title", "description", "location"].map((field) => ({ [field]: literal })) });
+  }
+  if (page.before) clauses.push(page.before);
+  if (clauses.length) filter.$and = clauses;
 
   try {
-    const items = await Item.find(filter, PUBLIC_ITEM_FIELDS)
-      .sort({ createdAt: -1 })
+    const rows = await Item.find(filter, PUBLIC_ITEM_FIELDS)
+      .sort(newestFirst)
+      .limit(page.size + 1)
       .populate(safeUserPopulate());
 
-    return res.status(200).json({ success: true, items });
+    const items = rows.slice(0, page.size);
+    const hasMore = rows.length > page.size;
+    return res.status(200).json({
+      success: true,
+      items,
+      pagination: { pageSize: page.size, hasMore, nextCursor: hasMore ? encodeItemCursor(items.at(-1)) : null },
+    });
   } catch (error) {
     console.error("Item list failed:", error.message);
     return res.status(500).json({
@@ -359,6 +393,10 @@ async function searchItems(req, res) {
     });
   }
 
+  const selected = parseLocationSelection(req.query);
+  if (selected.error) return res.status(400).json({ success: false, message: selected.error });
+  const activeItems = { status: "ACTIVE", ...selected.fields };
+
   try {
     const queryEmbedding = await generateEmbedding(query);
     const collection = await getExistingTextCollection();
@@ -366,6 +404,7 @@ async function searchItems(req, res) {
       queryEmbeddings: [queryEmbedding],
       nResults: limit,
       include: ["metadatas", "distances"],
+      ...chromaLocationFilter(selected.fields),
     });
     const rankedIds = result.ids?.[0] || [];
     const distances = result.distances?.[0] || [];
@@ -375,7 +414,7 @@ async function searchItems(req, res) {
       return typeof distance === "number" && Number.isFinite(distance) && distance <= maxDistance;
     });
 
-    const items = await Item.find({ _id: { $in: matchingIds }, status: "ACTIVE" }, PUBLIC_ITEM_FIELDS).populate(safeUserPopulate());
+    const items = await Item.find({ _id: { $in: matchingIds }, ...activeItems }, PUBLIC_ITEM_FIELDS).populate(safeUserPopulate());
     const itemsById = new Map(items.map((item) => [item._id.toString(), item]));
     const rankedItems = matchingIds
       .map((id, index) => {
@@ -389,8 +428,8 @@ async function searchItems(req, res) {
       .filter(Boolean);
 
     // Bounded lexical fallback complements semantic results without another AI call.
-    const candidates = await Item.find({ status: "ACTIVE" }).sort({ createdAt: -1 }).limit(200)
-      .select("_id title description location category type status imageUrl createdAt").lean();
+    const candidates = await Item.find(activeItems).sort(newestFirst).limit(200)
+      .select("_id title description location stateId state cityId city area category type status imageUrl createdAt").lean();
     return res.status(200).json({ success: true, items: mergeTextMatches(query, candidates, rankedItems, limit) });
   } catch (error) {
     console.error("Semantic item search failed:", error.message);
@@ -454,6 +493,9 @@ async function searchItemsByImage(req, res) {
     });
   }
 
+  const selected = parseLocationSelection(req.query);
+  if (selected.error) return res.status(400).json({ success: false, message: selected.error });
+
   try {
     const queryEmbedding = await generateImageEmbedding(req.file.buffer, req.file.mimetype);
     if (!Array.isArray(queryEmbedding) || queryEmbedding.length !== EMBEDDING_DIMENSION) {
@@ -465,6 +507,7 @@ async function searchItemsByImage(req, res) {
       queryEmbeddings: [queryEmbedding],
       nResults: limit,
       include: ["distances"],
+      ...chromaLocationFilter(selected.fields),
     });
     const rankedIds = result.ids?.[0] || [];
     const distances = result.distances?.[0] || [];
@@ -482,6 +525,7 @@ async function searchItemsByImage(req, res) {
     const items = await Item.find({
       _id: { $in: matching.map(({ id }) => id) },
       status: "ACTIVE",
+      ...selected.fields,
     }, PUBLIC_ITEM_FIELDS).populate(safeUserPopulate());
     const itemsById = new Map(items.map((item) => [item._id.toString(), item]));
     const requesterId = userIdString(req.userId);
@@ -510,6 +554,7 @@ module.exports = {
   resolveMyItem,
   deleteMyItem,
   getItemById,
+  getItemLocationCatalog,
   getItemStats,
   getItems,
   searchItems,

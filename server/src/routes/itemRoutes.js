@@ -4,6 +4,7 @@ const {
   deleteMyItem,
   getMyItems,
   getItemById,
+  getItemLocationCatalog,
   getItemStats,
   getItems,
   resolveMyItem,
@@ -20,6 +21,7 @@ router.get("/search", endpointLimit("TEXT_SEARCH", 5, 30), searchItems);
 router.post("/search/image", authenticate, endpointLimit("IMAGE_SEARCH", 10, 12, true), upload.single("image"), searchItemsByImage);
 router.get("/mine", authenticate, getMyItems);
 router.get("/stats", authenticate, getItemStats);
+router.get("/locations", getItemLocationCatalog);
 router.get("/", getItems);
 router.post("/", authenticate, endpointLimit("ITEM_CREATE", 60, 10, true), upload.single("image"), createItem);
 router.patch("/:id/status", authenticate, resolveMyItem);

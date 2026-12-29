@@ -52,6 +52,18 @@ function mockImageResponse(mimeType = "image/png") {
   assert.equal(upsertPayload.embeddings[0].length, 3072);
   assert.deepEqual(upsertPayload.metadatas, [{ type: "FOUND", category: "Electronics" }]);
 
+  await indexItemImage({
+    _id: "structured-item",
+    imageUrl: "https://res.cloudinary.com/demo/image/upload/sample.png",
+    type: "FOUND",
+    category: "Electronics",
+    stateId: "in-19",
+    cityId: "bengaluru",
+    area: "Library gate",
+  });
+  assert.deepEqual(upsertPayload.ids, ["structured-item"]);
+  assert.deepEqual(upsertPayload.metadatas, [{ type: "FOUND", category: "Electronics", stateId: "in-19", cityId: "bengaluru" }]);
+
   await assert.rejects(
     () => downloadImage("https://example.com/image.png"),
     /Cloudinary HTTP\(S\) URL/,

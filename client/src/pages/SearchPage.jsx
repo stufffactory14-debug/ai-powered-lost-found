@@ -1,10 +1,12 @@
 import { useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import Icon from "../components/Icon";
+import BrowsingLocation from "../components/BrowsingLocation";
 import SearchProgress from "../components/SearchProgress";
 import ItemCard from "../components/ItemCard";
 import { useSearchParams } from "react-router-dom";
 import api from "../lib/axios";
+import { ALL_LOCATIONS, getPreferredLocation, locationKey, locationParams, savePreferredLocation } from "../utils/preferredLocation";
 import FindMatchPage from "./FindMatchPage";
 
 const SEARCH_LIMIT = 5;
@@ -15,13 +17,29 @@ function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get("tab") === "image" ? "image" : "text";
   const [query, setQuery] = useState("");
+  const [location, setLocation] = useState(getPreferredLocation);
   const [items, setItems] = useState([]);
   const [hasSearched, setHasSearched] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
   const latestRequestRef = useRef(0);
 
-  async function runSearch(rawQuery) {
+  function changeSearchScope(value) {
+    if (locationKey(value) === locationKey(location)) return;
+    latestRequestRef.current++;
+    setLocation(value);
+    setItems([]);
+    setHasSearched(false);
+    setIsLoading(false);
+    setError("");
+  }
+
+  function changeLocation(value) {
+    savePreferredLocation(value);
+    changeSearchScope(value);
+  }
+
+  async function runSearch(rawQuery, scope = location) {
     const trimmedQuery = rawQuery.trim();
     if (!trimmedQuery || isLoading) return;
     const requestId = latestRequestRef.current + 1;
@@ -32,7 +50,7 @@ function SearchPage() {
     setHasSearched(true);
     setIsLoading(true);
     try {
-      const response = await api.get("/items/search", { params: { q: trimmedQuery, limit: SEARCH_LIMIT } });
+      const response = await api.get("/items/search", { params: { q: trimmedQuery, limit: SEARCH_LIMIT, ...locationParams(scope) } });
       const responseItems = response?.data?.items;
       if (!Array.isArray(responseItems)) throw new Error("Unexpected search response");
       if (requestId === latestRequestRef.current) setItems(responseItems);
@@ -65,6 +83,11 @@ function SearchPage() {
     runSearch(query);
   }
 
+  function searchAllLocations() {
+    changeSearchScope(ALL_LOCATIONS);
+    runSearch(query, ALL_LOCATIONS);
+  }
+
   const reduced = useReducedMotion();
   const panelMotion = {
     animate: { opacity: 1, y: 0 },
@@ -79,6 +102,7 @@ function SearchPage() {
         <span className="icon-tile mt-0.5 size-10 sm:size-12"><Icon name="scan" size={23} /></span>
         <div><h1 className="page-title">AI Search</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">Find possible matches across active reports using a description or a photo.</p></div>
       </header>
+      <BrowsingLocation onChange={changeLocation} value={location} />
       <section aria-label="Item search" className="search-shell surface">
         <div className="flex border-b border-slate-200 bg-workspace p-2.5 sm:px-5 sm:py-3">
           <div aria-label="Search method" className="grid w-full grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-workspace p-1 sm:w-auto" role="tablist">
@@ -132,7 +156,7 @@ function SearchPage() {
 
         <div aria-labelledby="image-search-tab" hidden={activeTab !== "image"} id="image-search-panel" role="tabpanel">
           <motion.div animate={activeTab === "image" ? { opacity: 1, y: 0 } : { opacity: 0, y: reduced ? 0 : 8 }} initial={false} transition={panelMotion.transition}>
-            <FindMatchPage ItemCard={ItemCard} />
+            <FindMatchPage ItemCard={ItemCard} location={location} onSearchAllLocations={() => changeSearchScope(ALL_LOCATIONS)} />
           </motion.div>
         </div>
       </section>
@@ -144,9 +168,9 @@ function SearchPage() {
               <p className="font-semibold">Search could not be completed</p><p className="mt-1 text-sm">{error}</p><button className="mt-2 text-sm font-semibold underline" onClick={() => runSearch(query)} type="button">Try again</button>
             </motion.div>
           )}
-          {isLoading && <motion.div key="loading" {...panelMotion}><SearchProgress>Finding semantically related reports…</SearchProgress></motion.div>}
+          {isLoading && <motion.div className="pointer-events-none" key="loading" {...panelMotion}><SearchProgress>Finding semantically related reports…</SearchProgress></motion.div>}
           {!isLoading && hasSearched && !error && items.length === 0 && (
-            <motion.div className="surface mt-4 grid justify-items-center p-7 text-center sm:p-10" key="empty" {...panelMotion}>
+            <motion.div className="surface pointer-events-none mt-4 grid justify-items-center p-7 text-center sm:p-10" key="empty" {...panelMotion}>
               <span className="icon-tile"><Icon name="search" /></span><h2 className="mt-3 text-lg font-semibold">No possible matches found</h2><p className="mt-1 text-sm text-slate-600">Try adding more identifying details to your description.</p>
             </motion.div>
           )}
@@ -159,6 +183,9 @@ function SearchPage() {
             </motion.section>
           )}
         </AnimatePresence>
+        {location.stateId && hasSearched && !isLoading && !error && (
+          <button className="btn-secondary mt-3" onClick={searchAllLocations} type="button">Search All Locations</button>
+        )}
       </div>
     </main>
   );

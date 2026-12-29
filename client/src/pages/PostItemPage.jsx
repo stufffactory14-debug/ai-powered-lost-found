@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import Icon from "../components/Icon";
+import LocationFields from "../components/LocationFields";
+import useLocationCatalog from "../hooks/useLocationCatalog";
 import api from "../lib/axios";
 import { ITEM_CATEGORIES } from "../constants/itemCategories";
 
@@ -12,12 +14,15 @@ const initialForm = {
   description: "",
   category: "",
   type: "LOST",
-  location: "",
+  stateId: "",
+  city: "",
+  area: "",
   verificationQuestion: "",
 };
 
 function PostItemPage() {
   const [searchParams] = useSearchParams();
+  const locationSource = useLocationCatalog();
   const requestedType = searchParams.get("type");
   const [form, setForm] = useState(() => ({ ...initialForm, type: requestedType === "FOUND" ? "FOUND" : "LOST" }));
   const [image, setImage] = useState(null);
@@ -54,9 +59,9 @@ function PostItemPage() {
     setError("");
     setSuccess("");
 
-    const requiredFields = [form.title, form.description, form.category, form.type, form.location];
+    const requiredFields = [form.title, form.description, form.category, form.type, form.stateId, form.city, form.area];
     if (requiredFields.some((field) => !field.trim())) {
-      setError("Title, description, category, type, and location are required.");
+      setError("Title, description, category, type, state, city, and area are required.");
       return;
     }
     if (!ITEM_CATEGORIES.includes(form.category)) {
@@ -122,8 +127,17 @@ function PostItemPage() {
           <option value="FOUND">Found</option>
         </select></div></div>
 
-        <label className="mt-4 block text-sm font-medium text-slate-700" htmlFor="item-location">Location</label>
-        <input className="field mt-1" id="item-location" name="location" onChange={updateField} value={form.location} />
+        <fieldset className="mt-5 border-t border-slate-200 pt-3">
+          <legend className="pr-2 text-sm font-semibold text-slate-900">Location</legend>
+          <LocationFields
+            onChange={({ stateId, city }) => setForm((current) => ({ ...current, stateId, city }))}
+            required
+            source={locationSource}
+            value={form}
+          />
+          <label className="mt-3 block text-sm font-medium text-slate-700" htmlFor="item-area">Area or landmark</label>
+          <input className="field mt-1" id="item-area" maxLength={120} name="area" onChange={updateField} placeholder="e.g. Main library entrance" required value={form.area} />
+        </fieldset>
 
         <label className="mt-4 block text-sm font-medium text-slate-700" htmlFor="item-verification-question">Verification question <span className="font-normal text-slate-500">(optional)</span></label>
         <input className="field mt-1" id="item-verification-question" name="verificationQuestion" onChange={updateField} value={form.verificationQuestion} />
@@ -138,7 +152,7 @@ function PostItemPage() {
           </figure>
         )}
 
-        <button className="btn-primary mt-6 w-full sm:w-auto disabled:cursor-not-allowed disabled:opacity-60" disabled={isLoading} type="submit">
+        <button className="btn-primary mt-6 w-full sm:w-auto disabled:cursor-not-allowed disabled:opacity-60" disabled={isLoading || !locationSource.catalog} type="submit">
           {isLoading ? "Posting item..." : "Post item"}
         </button>
       </form>

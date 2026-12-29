@@ -32,7 +32,8 @@
     "test:claim-review": "node scripts/test-claim-review.js",
     "test:item-lifecycle": "node scripts/test-item-lifecycle.js",
     "test:claim-clarification": "node scripts/test-claim-clarification.js",
-    "test:security-s1": "node --test scripts/test-security-s1.js"
+    "test:security-s1": "node --test scripts/test-security-s1.js",
+    "test:item-location-discovery": "node --test scripts/test-item-location-discovery.js"
   },
   "keywords": [
     "lost-and-found",

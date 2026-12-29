@@ -3,6 +3,7 @@ const {
   generateEmbedding,
 } = require("../config/gemini");
 const { getTextCollection } = require("../config/chroma");
+const { locationMetadata } = require("./itemLocationService");
 
 function buildItemText({ title, description }) {
   return `Title: ${title}\nDescription: ${description}`.trim();
@@ -27,6 +28,7 @@ async function indexItemText(item) {
       type: item.type,
       category: item.category,
       location: item.location,
+      ...locationMetadata(item),
     }],
   });
 

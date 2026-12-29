@@ -40,6 +40,11 @@ const itemSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    stateId: { type: String, match: /^in-\d{2}$/ },
+    state: { type: String, trim: true },
+    cityId: { type: String, maxlength: 160 },
+    city: { type: String, trim: true, maxlength: 80 },
+    area: { type: String, trim: true, maxlength: 120 },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
       required: true,
@@ -92,6 +97,10 @@ const itemSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+
+itemSchema.index({ status: 1, createdAt: -1, _id: -1 });
+itemSchema.index({ status: 1, stateId: 1, createdAt: -1, _id: -1 });
+itemSchema.index({ status: 1, stateId: 1, cityId: 1, createdAt: -1, _id: -1 });
 
 const Item = mongoose.model("Item", itemSchema);
 

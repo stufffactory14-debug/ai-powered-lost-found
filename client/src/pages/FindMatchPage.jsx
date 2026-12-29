@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import SearchProgress from "../components/SearchProgress";
 import api from "../lib/axios";
+import { ALL_LOCATIONS, locationKey, locationParams } from "../utils/preferredLocation";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png"];
@@ -50,15 +51,18 @@ function MatchCard({ item }) {
   );
 }
 
-function FindMatchPage({ ItemCard = MatchCard }) {
+function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearchAllLocations }) {
   const reduced = useReducedMotion();
   const fileInputRef = useRef(null);
+  const latestRequest = useRef(0);
   const [image, setImage] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [items, setItems] = useState([]);
   const [hasSearched, setHasSearched] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  const [resultScope, setResultScope] = useState(locationKey(location));
+  const visibleScope = resultScope === locationKey(location);
 
   useEffect(() => {
     return () => {
@@ -68,9 +72,12 @@ function FindMatchPage({ ItemCard = MatchCard }) {
 
   function handleImageChange(event) {
     const selectedImage = event.target.files?.[0] || null;
+    latestRequest.current++;
+    setIsLoading(false);
     setError("");
     setItems([]);
     setHasSearched(false);
+    setResultScope(locationKey(location));
 
     if (!selectedImage) {
       setImage(null);
@@ -96,21 +103,26 @@ function FindMatchPage({ ItemCard = MatchCard }) {
   }
 
   function removeImage() {
+    latestRequest.current++;
+    setIsLoading(false);
     setImage(null);
     setPreviewUrl("");
     setItems([]);
     setHasSearched(false);
     setError("");
+    setResultScope(locationKey(location));
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
-  async function handleSubmit(event) {
-    event.preventDefault();
-    if (!image || isLoading) {
+  async function runImageSearch(scope = location) {
+    const requestScope = locationKey(scope);
+    if (!image || (isLoading && resultScope === requestScope)) {
       if (!image) setError("Select a JPEG or PNG image before finding matches.");
       return;
     }
 
+    const requestId = ++latestRequest.current;
+    setResultScope(requestScope);
     setError("");
     setItems([]);
     setHasSearched(true);
@@ -119,16 +131,28 @@ function FindMatchPage({ ItemCard = MatchCard }) {
     formData.append("image", image);
 
     try {
-      const response = await api.post("/items/search/image?limit=5", formData);
+      const response = await api.post("/items/search/image", formData, { params: { limit: 5, ...locationParams(scope) } });
       const responseItems = response?.data?.items;
       if (!Array.isArray(responseItems)) throw new Error("Unexpected image search response");
-      setItems(responseItems);
+      if (requestId === latestRequest.current) setItems(responseItems);
     } catch (requestError) {
-      setItems([]);
-      setError(requestError.response?.data?.message || "Image search is unavailable right now. Please try again.");
+      if (requestId === latestRequest.current) {
+        setItems([]);
+        setError(requestError.response?.data?.message || "Image search is unavailable right now. Please try again.");
+      }
     } finally {
-      setIsLoading(false);
+      if (requestId === latestRequest.current) setIsLoading(false);
     }
+  }
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    runImageSearch();
+  }
+
+  function searchAllLocations() {
+    onSearchAllLocations();
+    runImageSearch(ALL_LOCATIONS);
   }
 
   const feedbackMotion = {
@@ -164,19 +188,19 @@ function FindMatchPage({ ItemCard = MatchCard }) {
             </div>
           )}
 
-          <AnimatePresence initial={false} mode="popLayout">{error && <motion.p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert" {...feedbackMotion}>{error}</motion.p>}</AnimatePresence>
-          <button className="btn-primary mt-4 w-full sm:w-auto" disabled={isLoading || !image} type="submit">
-            {isLoading ? "Finding matches..." : "Find matches"}
+          <AnimatePresence initial={false} mode="popLayout">{visibleScope && error && <motion.p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert" {...feedbackMotion}>{error}</motion.p>}</AnimatePresence>
+          <button className="btn-primary mt-4 w-full sm:w-auto" disabled={(visibleScope && isLoading) || !image} type="submit">
+            {visibleScope && isLoading ? "Finding matches..." : "Find matches"}
           </button>
         </form>
       </section>
 
       <AnimatePresence initial={false} mode="popLayout">
-      {isLoading && <motion.div key="loading" {...feedbackMotion}><SearchProgress>Comparing your image with active reports…</SearchProgress></motion.div>}
-      {!isLoading && hasSearched && !error && items.length === 0 && (
-        <motion.p className="mt-4 rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600" key="empty" {...feedbackMotion}>No possible matches found. Try another image.</motion.p>
+      {visibleScope && isLoading && <motion.div className="pointer-events-none" key="loading" {...feedbackMotion}><SearchProgress>Comparing your image with active reports…</SearchProgress></motion.div>}
+      {visibleScope && !isLoading && hasSearched && !error && items.length === 0 && (
+        <motion.p className="pointer-events-none mt-4 rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-600" key="empty" {...feedbackMotion}>No possible matches found. Try another image.</motion.p>
       )}
-      {!isLoading && items.length > 0 && (
+      {visibleScope && !isLoading && items.length > 0 && (
         <motion.section aria-label="Possible image matches" className="mt-5" key="results" {...feedbackMotion}>
           <h2 className="mb-3 text-lg font-bold tracking-tight">Possible matches <span className="text-sm font-medium text-slate-500">({items.length})</span></h2>
           <div className="result-list grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -185,6 +209,9 @@ function FindMatchPage({ ItemCard = MatchCard }) {
         </motion.section>
       )}
       </AnimatePresence>
+      {visibleScope && location.stateId && hasSearched && !isLoading && !error && onSearchAllLocations && (
+        <button className="btn-secondary mt-3" onClick={searchAllLocations} type="button">Search All Locations</button>
+      )}
     </div>
   );
 }
