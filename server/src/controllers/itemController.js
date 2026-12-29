@@ -7,7 +7,7 @@ const Claim = require("../models/Claim");
 const { isCloudinaryConfigured } = require("../config/cloudinary");
 const { uploadImage, discardUnusedImage } = require("../services/reportImageService");
 const { ALLOWED_IMAGE_MIME_TYPES } = require("../services/itemImageEmbeddingService");
-const { indexItem } = require("../services/itemIndexingService");
+const { indexItem, noActiveIndexLease } = require("../services/itemIndexingService");
 const {
   ALLOWED_CATEGORIES,
   categorizeItem,
@@ -214,7 +214,7 @@ async function getItems(req, res) {
       pagination: { pageSize: page.size, hasMore, nextCursor: hasMore ? encodeItemCursor(items.at(-1)) : null },
     });
   } catch (error) {
-    console.error("Item list failed:", error.message);
+    console.error("Item list failed:", error.name);
     return res.status(500).json({
       success: false,
       message: "Unable to fetch items.",
@@ -267,6 +267,7 @@ async function getMyItems(req, res) {
 async function resolveMyItem(req, res) {
   const { id } = req.params;
   if (!mongoose.isValidObjectId(id)) return res.status(400).json({ success: false, message: "Invalid item ID." });
+  if (req.body?.status !== "RESOLVED") return res.status(400).json({ success: false, message: "Status must be RESOLVED." });
   try {
     const item = await Item.findOneAndUpdate(
       { _id: id, userId: req.userId, status: "ACTIVE" },
@@ -285,7 +286,7 @@ async function deleteMyItem(req, res) {
   const { id } = req.params;
   if (!mongoose.isValidObjectId(id)) return res.status(400).json({ success: false, message: "Invalid item ID." });
   try {
-    const item = await Item.findOne({ _id: id, userId: req.userId }, "+requestRevision");
+    const item = await Item.findOne({ _id: id, userId: req.userId }, "+requestRevision +imagePublicId");
     if (!item) return res.status(404).json({ success: false, message: "Item not found or not owned by you." });
     if (item.status === "HANDOVER_PENDING") return res.status(409).json({ success: false, message: "An item in handover cannot be deleted." });
     const claimCount = await Claim.countDocuments({ itemId: id });
@@ -293,10 +294,18 @@ async function deleteMyItem(req, res) {
 
     const textCollection = await getExistingTextCollection();
     const imageCollection = await getImageCollection();
-    await textCollection.delete({ ids: [id] });
-    await imageCollection.delete({ ids: [id] });
-    const result = await Item.deleteOne({ _id: id, userId: req.userId, status: { $ne: "HANDOVER_PENDING" }, acceptedClaimId: null, requestRevision: item.requestRevision ?? null });
-    if (result?.deletedCount === 0) return res.status(409).json({ success: false, message: "The item changed during deletion." });
+    const result = await Item.deleteOne({
+      _id: id, userId: req.userId, status: item.status, acceptedClaimId: null,
+      requestRevision: item.requestRevision ?? null, editRevision: item.editRevision ?? null,
+      ...noActiveIndexLease(),
+    });
+    if (result.deletedCount !== 1) return res.status(409).json({ success: false, message: "The report changed or is being indexed. Refresh and try again." });
+    // Only remove assets after the ownership and revision check has committed.
+    const ids = [String(item._id)];
+    const cleanup = await Promise.allSettled([
+      textCollection.delete({ ids }), imageCollection.delete({ ids }), discardUnusedImage(item),
+    ]);
+    if (cleanup.some(({ status }) => status === "rejected")) console.warn("Deleted report requires index cleanup.");
     return res.status(200).json({ success: true, message: "Item deleted." });
   } catch (error) {
     console.error("Item deletion failed:", error.name || "Error");
@@ -332,7 +341,7 @@ async function getItemById(req, res) {
 
     return res.status(200).json({ success: true, item });
   } catch (error) {
-    console.error("Item detail failed:", error.message);
+    console.error("Item detail failed:", error.name);
     return res.status(500).json({
       success: false,
       message: "Unable to fetch item.",
@@ -441,7 +450,7 @@ async function searchItems(req, res) {
       .select("_id title description location stateId state cityId city area category type status imageUrl createdAt").lean();
     return res.status(200).json({ success: true, items: mergeTextMatches(query, candidates, rankedItems, limit) });
   } catch (error) {
-    console.error("Semantic item search failed:", error.message);
+    console.error("Semantic item search failed:", error.name);
     return res.status(500).json({
       success: false,
       message: "Semantic search is temporarily unavailable.",

@@ -10,10 +10,10 @@ function configureTrustProxy(app) {
     const [address, prefix, ...extra] = proxy.split("/");
     const family = isIP(address);
     const maxPrefix = family === 4 ? 32 : 128;
-    if (!family || extra.length || (prefix !== undefined && (
+    if (!family || address === "0.0.0.0" || address === "::" || extra.length || (prefix !== undefined && (
       !/^\d+$/.test(prefix) || Number(prefix) < 1 || Number(prefix) > maxPrefix
     ))) {
-      throw new Error("TRUSTED_PROXY_ADDRESSES must contain only trusted IP addresses or CIDR ranges.");
+      throw Object.assign(new Error("TRUSTED_PROXY_ADDRESSES must contain only trusted IP addresses or CIDR ranges."), { configKey: "TRUSTED_PROXY_ADDRESSES" });
     }
   }
 
@@ -25,7 +25,7 @@ function endpointLimit(name, windowMinutes, defaultLimit, perUser = false) {
   const configured = process.env[variable];
   const limit = configured === undefined ? defaultLimit : Number(configured);
   if (!Number.isSafeInteger(limit) || limit < 1) {
-    throw new Error(`${variable} must be a positive integer.`);
+    throw Object.assign(new Error(`${variable} must be a positive integer.`), { configKey: variable });
   }
 
   return rateLimit({

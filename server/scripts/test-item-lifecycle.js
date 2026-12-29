@@ -8,6 +8,7 @@ const controllerPath = require.resolve("../src/controllers/itemController");
 let item = { _id: "item-1", userId: "owner-1", status: "ACTIVE", type: "FOUND", title: "Phone" };
 let claimCount = 0;
 let deletedIds = [];
+let concurrentEdit = false;
 
 require.cache[mongoosePath] = { id: mongoosePath, filename: mongoosePath, loaded: true, exports: { isValidObjectId: (id) => /^item-/.test(id) } };
 require.cache[itemPath] = { id: itemPath, filename: itemPath, loaded: true, exports: {
@@ -16,7 +17,13 @@ require.cache[itemPath] = { id: itemPath, filename: itemPath, loaded: true, expo
   findById: () => ({ populate: async () => item }),
   findOne: async (filter) => filter.userId === item.userId && filter._id === item._id ? item : null,
   findOneAndUpdate: async (filter, update) => (filter.userId === item.userId && filter._id === item._id && filter.status === item.status ? (item.status = update.$set.status, item) : null),
-  deleteOne: async () => { deletedIds.push(item._id); },
+  deleteOne: async (filter) => {
+    assert.equal(filter.userId, item.userId);
+    assert.equal(filter.editRevision, item.editRevision ?? null);
+    if (concurrentEdit) return { deletedCount: 0 };
+    deletedIds.push(item._id);
+    return { deletedCount: 1 };
+  },
 } };
 require.cache[claimPath] = { id: claimPath, filename: claimPath, loaded: true, exports: {
   countDocuments: async () => claimCount,
@@ -33,14 +40,25 @@ function responseFor() { const response = { statusCode: 200, body: null }; retur
 
 (async () => {
   let result = responseFor(); await getMyItems({ userId: "owner-1", query: {} }, result.res); assert.equal(result.response.statusCode, 200); assert.deepEqual(result.response.body.items, []);
-  result = responseFor(); await resolveMyItem({ params: { id: "item-1" }, userId: "other" }, result.res); assert.equal(result.response.statusCode, 404);
-  item.status = "ACTIVE"; result = responseFor(); await resolveMyItem({ params: { id: "item-1" }, userId: "owner-1" }, result.res); assert.equal(result.response.statusCode, 200); assert.equal(item.status, "RESOLVED");
+  const body = { status: "RESOLVED" };
+  result = responseFor(); await resolveMyItem({ params: { id: "item-1" }, userId: "other", body }, result.res); assert.equal(result.response.statusCode, 404);
+  item.status = "ACTIVE"; result = responseFor(); await resolveMyItem({ params: { id: "item-1" }, userId: "owner-1", body }, result.res); assert.equal(result.response.statusCode, 200); assert.equal(item.status, "RESOLVED");
   item.status = "ACTIVE"; claimCount = 1; result = responseFor(); await deleteMyItem({ params: { id: "item-1" }, userId: "owner-1" }, result.res); assert.equal(result.response.statusCode, 409);
-  claimCount = 0; result = responseFor(); await deleteMyItem({ params: { id: "item-1" }, userId: "owner-1" }, result.res); assert.equal(result.response.statusCode, 200); assert.ok(deletedIds.includes("text:item-1")); assert.ok(deletedIds.includes("image:item-1"));
+  claimCount = 0;
+  concurrentEdit = true;
+  result = responseFor();
+  await deleteMyItem({ params: { id: "item-1" }, userId: "owner-1" }, result.res);
+  assert.equal(result.response.statusCode, 409);
+  assert.deepEqual(deletedIds, []);
+  concurrentEdit = false;
+  result = responseFor();
+  await deleteMyItem({ params: { id: "item-1" }, userId: "owner-1" }, result.res);
+  assert.equal(result.response.statusCode, 200);
+  assert.deepEqual(deletedIds, ["item-1", "text:item-1", "image:item-1"]);
   item.status = "HANDOVER_PENDING";
   const params = { id: "item-1" };
   result = responseFor();
-  await resolveMyItem({ params, userId: "owner-1" }, result.res);
+  await resolveMyItem({ params, userId: "owner-1", body }, result.res);
   assert.equal(result.response.statusCode, 404);
   result = responseFor();
   await deleteMyItem({ params, userId: "owner-1" }, result.res);

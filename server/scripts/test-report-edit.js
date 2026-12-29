@@ -10,6 +10,7 @@ const Claim = require("../src/models/Claim");
 const User = require("../src/models/User");
 
 process.env.JWT_SECRET = randomBytes(32).toString("hex");
+process.env.JWT_EXPIRES_IN = "5m";
 process.env.RATE_LIMIT_ITEM_EDIT_MAX = "100";
 const owner = new mongoose.Types.ObjectId();
 const other = new mongoose.Types.ObjectId();
@@ -134,7 +135,7 @@ app.use((error, req, res, next) => {
 before(async () => {
   global.fetch = async (url) => {
     assert.equal(String(url), newUrl);
-    return new Response(Buffer.from("fixture"), { headers: { "Content-Type": "image/png" } });
+    return new Response(require("./fixture-image"), { headers: { "Content-Type": "image/png" } });
   };
   server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -153,13 +154,13 @@ beforeEach(() => {
 });
 
 function request(path, user = owner, method = "GET", body) {
-  const headers = user ? { Authorization: "Bearer " + jwt.sign({ userId: String(user) }, process.env.JWT_SECRET) } : {};
+  const headers = user ? { Authorization: "Bearer " + jwt.sign({ userId: String(user) }, process.env.JWT_SECRET, { expiresIn: "5m" }) } : {};
   return originalFetch(`http://127.0.0.1:${server.address().port}/items/${path}`, { method, headers, body });
 }
 function form(fields, image) {
   const data = new FormData();
   for (const [key, value] of Object.entries(fields)) data.append(key, value);
-  if (image) data.append("image", new Blob([Buffer.alloc(image.size || 12)], { type: image.type || "image/png" }), "photo.png");
+  if (image) data.append("image", new Blob([image.size ? Buffer.alloc(image.size) : require("./fixture-image")], { type: image.type || "image/png" }), "photo.png");
   return data;
 }
 function patch(fields = {}, image, user = owner) {

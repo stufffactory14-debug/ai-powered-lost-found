@@ -16,9 +16,9 @@ function uploadImage(buffer) {
 
 // Older reports only stored secure_url. Never guess IDs for transformed,
 // external, or unfamiliar URLs and never accept a public ID from the client.
-function legacyPublicId(imageUrl) {
+function reportPublicId(imageUrl) {
   const url = new URL(imageUrl);
-  if (url.origin !== "https://res.cloudinary.com") return null;
+  if (url.origin !== "https://res.cloudinary.com" || url.username || url.password || url.search || url.hash) return null;
   const match = url.pathname.match(/^\/([^/]+)\/image\/upload\/(?:v\d+\/)?(lost-and-found\/[\w-]+)\.(?:jpe?g|png)$/i);
   return match && match[1] === cloudinary.config().cloud_name ? match[2] : null;
 }
@@ -26,8 +26,8 @@ function legacyPublicId(imageUrl) {
 async function discardUnusedImage({ imageUrl, imagePublicId }) {
   if (!imageUrl) return;
   try {
-    const publicId = imagePublicId || legacyPublicId(imageUrl);
-    if (!publicId || !/^lost-and-found\/[\w-]+$/.test(publicId)) {
+    const publicId = reportPublicId(imageUrl);
+    if (!publicId || (imagePublicId && imagePublicId !== publicId)) {
       console.warn("Skipped photo cleanup: unrecognized asset.");
       return;
     }

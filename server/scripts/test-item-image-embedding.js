@@ -32,11 +32,7 @@ const { downloadImage, indexItemImage } = require(servicePath);
 const originalFetch = global.fetch;
 
 function mockImageResponse(mimeType = "image/png") {
-  return {
-    ok: true,
-    headers: { get: (name) => name === "content-type" ? mimeType : null },
-    arrayBuffer: async () => Uint8Array.from([137, 80, 78, 71]).buffer,
-  };
+  return new Response(require("./fixture-image"), { headers: { "Content-Type": mimeType } });
 }
 
 (async () => {
@@ -66,7 +62,7 @@ function mockImageResponse(mimeType = "image/png") {
 
   await assert.rejects(
     () => downloadImage("https://example.com/image.png"),
-    /Cloudinary HTTP\(S\) URL/,
+    /Cloudinary HTTPS image upload URL/,
   );
 
   global.fetch = async () => mockImageResponse("image/gif");

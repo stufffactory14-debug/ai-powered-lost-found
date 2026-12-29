@@ -1,5 +1,6 @@
 const express = require("express");
 const authenticate = require("../middleware/authMiddleware");
+const validate = require("../middleware/validateRequest");
 const {
   createClaim,
   getReceivedClaims,
@@ -14,14 +15,18 @@ const {
 
 const router = express.Router();
 
-router.post("/", authenticate, createClaim);
-router.get("/received", authenticate, getReceivedClaims);
-router.get("/mine", authenticate, getMyClaims);
-router.post("/:claimId/clarification-request", authenticate, requestClarification);
-router.post("/:claimId/clarification-reply", authenticate, replyToClarification);
-router.patch("/:claimId/review", authenticate, reviewClaim);
-router.get("/:claimId/handover", authenticate, getHandover);
-router.post("/:claimId/contact-consent", authenticate, consentToContact);
-router.post("/:claimId/confirm-receipt", authenticate, confirmReceipt);
+router.use(authenticate);
+router.post("/", validate({ body: {
+  itemId: 24, kind: 20, verificationAnswer: 500, finderMessage: 500,
+  reportRevision: (value) => Number.isSafeInteger(value) && value >= 0,
+} }), createClaim);
+router.get("/received", validate(), getReceivedClaims);
+router.get("/mine", validate(), getMyClaims);
+router.post("/:claimId/clarification-request", validate({ body: { question: 500 } }), requestClarification);
+router.post("/:claimId/clarification-reply", validate({ body: { reply: 1000 } }), replyToClarification);
+router.patch("/:claimId/review", validate({ body: { status: 8 } }), reviewClaim);
+router.get("/:claimId/handover", validate(), getHandover);
+router.post("/:claimId/contact-consent", validate(), consentToContact);
+router.post("/:claimId/confirm-receipt", validate(), confirmReceipt);
 
 module.exports = router;

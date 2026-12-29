@@ -83,7 +83,13 @@ mock("../src/models/Claim", {
   exists: async ({ itemId, claimedBy, status }) => [resolvedId, handoverId].includes(itemId) && claimedBy === participantId && status === "ACCEPTED",
 });
 mock("../src/models/User", {
-  findOne: async ({ email }) => { calls.userLookup++; return users.find((user) => user.email === email); },
+  findOne: ({ email }) => {
+    calls.userLookup++;
+    const user = users.find((record) => record.email === email);
+    const query = Promise.resolve(user);
+    query.select = (fields) => { assert.equal(fields, "+password"); return query; };
+    return query;
+  },
   create: async (data) => { const user = { _id: ownerId, ...data }; users.push(user); return user; },
 });
 const embedding = Array(3072).fill(0.01);
@@ -172,7 +178,8 @@ test("historical details remain private and signed-in claimants can read the que
 
 test("dashboard returns authenticated counts including resolved and excluding handover reports", async () => {
   assert.equal((await request("/items/stats")).status, 401);
-  const response = await request("/items/stats?userId=untrusted", {}, participantId);
+  assert.equal((await request("/items/stats?userId=untrusted", {}, participantId)).status, 400);
+  const response = await request("/items/stats", {}, participantId);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { success: true, counts: { lost: 2, found: 1, active: 0, resolved: 1 } });
   const owner = await request("/items/stats", {}, ownerId);
@@ -209,7 +216,7 @@ test("search and creation reject excess requests before uploads or providers", a
   assert.equal(calls.chroma, 1);
 
   const form = new FormData();
-  form.append("image", new Blob([Buffer.from([137, 80, 78, 71])], { type: "image/png" }), "fixture.png");
+  form.append("image", new Blob([require("./fixture-image")], { type: "image/png" }), "fixture.png");
   const multipart = { method: "POST", body: form };
   const invalidMultipart = { method: "POST", headers: { "Content-Type": "multipart/form-data" }, body: "invalid" };
   assert.equal((await request("/items/search/image", multipart)).status, 401);

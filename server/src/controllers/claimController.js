@@ -52,6 +52,9 @@ async function createClaim(req, res) {
     return res.status(400).json({ success: false, message: "Invalid request kind." });
   }
   const recovery = kind === "RECOVERY_REQUEST";
+  if (recovery ? verificationAnswer !== undefined : finderMessage !== undefined) {
+    return res.status(400).json({ success: false, message: "Provide only the message for this request type." });
+  }
   const field = recovery ? "finderMessage" : "verificationAnswer";
   const message = recovery ? finderMessage : verificationAnswer;
   const validation = validateClarificationText(message, field, MAX_VERIFICATION_ANSWER_LENGTH);

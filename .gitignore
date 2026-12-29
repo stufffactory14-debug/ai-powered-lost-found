@@ -9,3 +9,12 @@ coverage/
 .DS_Store
 # Local ChromaDB data
 server/chroma-data/
+server/uploads/
+server/tmp/
+*.pem
+*.key
+*.pfx
+*.p12
+credentials.json
+service-account*.json
+*.log

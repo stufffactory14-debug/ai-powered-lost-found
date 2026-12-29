@@ -3,16 +3,19 @@ const mongoose = require("mongoose");
 const itemSchema = new mongoose.Schema(
   {
     title: {
+      maxlength: 200,
       type: String,
       required: true,
       trim: true,
     },
     description: {
+      maxlength: 5000,
       type: String,
       required: true,
       trim: true,
     },
     category: {
+      maxlength: 80,
       type: String,
       required: true,
       trim: true,
@@ -38,6 +41,7 @@ const itemSchema = new mongoose.Schema(
     },
     imagePublicId: { type: String, select: false },
     location: {
+      maxlength: 300,
       type: String,
       required: true,
       trim: true,
@@ -53,6 +57,7 @@ const itemSchema = new mongoose.Schema(
       ref: "User",
     },
     verificationQuestion: {
+      maxlength: 500,
       type: String,
       trim: true,
     },

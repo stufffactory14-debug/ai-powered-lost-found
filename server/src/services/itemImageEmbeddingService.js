@@ -5,8 +5,7 @@ const {
 const { getImageCollection } = require("../config/chroma");
 const { vectorMetadata } = require("./itemLocationService");
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const ALLOWED_IMAGE_MIME_TYPES = ["image/jpeg", "image/png"];
+const { ALLOWED_IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, validImage } = require("./imageValidation");
 
 function validateImageUrl(imageUrl) {
   if (typeof imageUrl !== "string" || !imageUrl.trim()) {
@@ -20,8 +19,9 @@ function validateImageUrl(imageUrl) {
     throw new Error("Image URL is invalid.");
   }
 
-  if (!['http:', 'https:'].includes(url.protocol) || !/(^|\.)cloudinary\.com$/i.test(url.hostname)) {
-    throw new Error("Image URL must be a Cloudinary HTTP(S) URL.");
+  if (url.origin !== "https://res.cloudinary.com" || url.username || url.password
+    || !/^\/[\w-]+\/image\/upload\//.test(url.pathname)) {
+    throw new Error("Image URL must be a Cloudinary HTTPS image upload URL.");
   }
 
   return url;
@@ -32,34 +32,26 @@ async function downloadImage(imageUrl) {
   let response;
 
   try {
-    response = await fetch(url);
+    response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(15_000) });
   } catch {
     throw new Error("Image download failed.");
   }
-
-  if (!response.ok) {
-    throw new Error("Image download failed.");
-  }
-
   const mimeType = (response.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
-  if (!ALLOWED_IMAGE_MIME_TYPES.includes(mimeType)) {
-    throw new Error("Image content type is unsupported.");
+  if (!response.ok || !response.body || !ALLOWED_IMAGE_MIME_TYPES.includes(mimeType)
+    || Number(response.headers.get("content-length")) > MAX_IMAGE_BYTES) {
+    await response.body?.cancel();
+    throw new Error("Image download failed or content is unsupported.");
   }
 
-  const contentLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > MAX_IMAGE_BYTES) {
-    throw new Error("Image exceeds the maximum allowed size.");
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of response.body) {
+    bytes += chunk.length;
+    if (bytes > MAX_IMAGE_BYTES) throw new Error("Image exceeds the maximum allowed size.");
+    chunks.push(chunk);
   }
-
-  let buffer;
-  try {
-    buffer = Buffer.from(await response.arrayBuffer());
-  } catch {
-    throw new Error("Image download failed.");
-  }
-
-  if (buffer.length === 0) throw new Error("Image download returned no data.");
-  if (buffer.length > MAX_IMAGE_BYTES) throw new Error("Image exceeds the maximum allowed size.");
+  const buffer = Buffer.concat(chunks, bytes);
+  if (!await validImage(buffer, mimeType)) throw new Error("Invalid downloaded image.");
 
   return { buffer, mimeType };
 }
