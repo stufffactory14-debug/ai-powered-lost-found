@@ -31,7 +31,8 @@
     "test:claims": "node scripts/test-claims.js",
     "test:claim-review": "node scripts/test-claim-review.js",
     "test:item-lifecycle": "node scripts/test-item-lifecycle.js",
-    "test:claim-clarification": "node scripts/test-claim-clarification.js"
+    "test:claim-clarification": "node scripts/test-claim-clarification.js",
+    "test:security-s1": "node --test scripts/test-security-s1.js"
   },
   "keywords": [
     "lost-and-found",
@@ -50,12 +51,13 @@
     "cloudinary": "^2.11.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.5",
-    "express": "^5.2.1",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^9.10.3",
-    "multer": "^2.4.0"
+    "mongoose": "^9.13.7",
+    "multer": "^2.5.0"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "nodemon": "3.1.11"
   }
 }

@@ -7,13 +7,16 @@ const connectDatabase = require("./config/db");
 const authRoutes = require("./routes/authRoutes");
 const itemRoutes = require("./routes/itemRoutes");
 const claimRoutes = require("./routes/claimRoutes");
+const { configureTrustProxy } = require("./middleware/rateLimit");
 
 const app = express();
+configureTrustProxy(app);
 
 app.use(cors({
   origin: "http://localhost:5173",
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Authorization", "Content-Type"],
+  exposedHeaders: ["Retry-After", "RateLimit", "RateLimit-Policy"],
 }));
 app.use(express.json());
 

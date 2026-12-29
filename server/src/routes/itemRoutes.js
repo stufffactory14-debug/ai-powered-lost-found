@@ -4,6 +4,7 @@ const {
   deleteMyItem,
   getMyItems,
   getItemById,
+  getItemStats,
   getItems,
   resolveMyItem,
   searchItems,
@@ -11,14 +12,16 @@ const {
 } = require("../controllers/itemController");
 const authenticate = require("../middleware/authMiddleware");
 const upload = require("../middleware/uploadMiddleware");
+const { endpointLimit } = require("../middleware/rateLimit");
 
 const router = express.Router();
 
-router.get("/search", searchItems);
-router.post("/search/image", authenticate, upload.single("image"), searchItemsByImage);
+router.get("/search", endpointLimit("TEXT_SEARCH", 5, 30), searchItems);
+router.post("/search/image", authenticate, endpointLimit("IMAGE_SEARCH", 10, 12, true), upload.single("image"), searchItemsByImage);
 router.get("/mine", authenticate, getMyItems);
+router.get("/stats", authenticate, getItemStats);
 router.get("/", getItems);
-router.post("/", authenticate, upload.single("image"), createItem);
+router.post("/", authenticate, endpointLimit("ITEM_CREATE", 60, 10, true), upload.single("image"), createItem);
 router.patch("/:id/status", authenticate, resolveMyItem);
 router.delete("/:id", authenticate, deleteMyItem);
 router.get("/:id", (req, res, next) => {

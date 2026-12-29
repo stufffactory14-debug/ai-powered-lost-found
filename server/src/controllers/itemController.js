@@ -18,6 +18,7 @@ const { getExistingTextCollection, getImageCollection } = require("../config/chr
 
 const ITEM_TYPES = ["LOST", "FOUND"];
 const ITEM_STATUSES = ["ACTIVE", "RESOLVED"];
+const PUBLIC_ITEM_FIELDS = "_id title description category type status imageUrl location userId createdAt updatedAt";
 const DEFAULT_SEARCH_LIMIT = 10;
 const MAX_SEARCH_LIMIT = 50;
 const MAX_SEARCH_QUERY_LENGTH = 500;
@@ -171,7 +172,7 @@ function safeUserPopulate() {
 async function getItems(req, res) {
   const { type, category, location, status } = req.query;
   const typeError = validateQueryValue(type, ITEM_TYPES, "type");
-  const statusError = validateQueryValue(status, ITEM_STATUSES, "status");
+  const statusError = validateQueryValue(status, ["ACTIVE"], "status");
 
   if (typeError || statusError) {
     return res.status(400).json({
@@ -180,13 +181,13 @@ async function getItems(req, res) {
     });
   }
 
-  const filter = { status: status || "ACTIVE" };
+  const filter = { status: "ACTIVE" };
   if (type) filter.type = type;
   if (typeof category === "string" && category.trim()) filter.category = category.trim();
   if (typeof location === "string" && location.trim()) filter.location = location.trim();
 
   try {
-    const items = await Item.find(filter)
+    const items = await Item.find(filter, PUBLIC_ITEM_FIELDS)
       .sort({ createdAt: -1 })
       .populate(safeUserPopulate());
 
@@ -197,6 +198,22 @@ async function getItems(req, res) {
       success: false,
       message: "Unable to fetch items.",
     });
+  }
+}
+
+async function getItemStats(req, res) {
+  try {
+    const reportStatuses = { $in: ITEM_STATUSES };
+    const [lost, found, active, resolved] = await Promise.all([
+      Item.countDocuments({ type: "LOST", status: reportStatuses }),
+      Item.countDocuments({ type: "FOUND", status: reportStatuses }),
+      Item.countDocuments({ userId: req.userId, status: "ACTIVE" }),
+      Item.countDocuments({ status: "RESOLVED" }),
+    ]);
+    return res.status(200).json({ success: true, counts: { lost, found, active, resolved } });
+  } catch (error) {
+    console.error("Item statistics lookup failed:", error.name || "Error");
+    return res.status(500).json({ success: false, message: "Unable to fetch item statistics." });
   }
 }
 
@@ -267,7 +284,8 @@ async function getItemById(req, res) {
   }
 
   try {
-    const item = await Item.findById(id).populate(safeUserPopulate());
+    const fields = req.userId ? `${PUBLIC_ITEM_FIELDS} verificationQuestion` : PUBLIC_ITEM_FIELDS;
+    const item = await Item.findById(id, fields).populate(safeUserPopulate());
 
     if (!item) {
       return res.status(404).json({
@@ -357,7 +375,7 @@ async function searchItems(req, res) {
       return typeof distance === "number" && Number.isFinite(distance) && distance <= maxDistance;
     });
 
-    const items = await Item.find({ _id: { $in: matchingIds }, status: "ACTIVE" }).populate(safeUserPopulate());
+    const items = await Item.find({ _id: { $in: matchingIds }, status: "ACTIVE" }, PUBLIC_ITEM_FIELDS).populate(safeUserPopulate());
     const itemsById = new Map(items.map((item) => [item._id.toString(), item]));
     const rankedItems = matchingIds
       .map((id, index) => {
@@ -464,7 +482,7 @@ async function searchItemsByImage(req, res) {
     const items = await Item.find({
       _id: { $in: matching.map(({ id }) => id) },
       status: "ACTIVE",
-    }).populate(safeUserPopulate());
+    }, PUBLIC_ITEM_FIELDS).populate(safeUserPopulate());
     const itemsById = new Map(items.map((item) => [item._id.toString(), item]));
     const requesterId = userIdString(req.userId);
     const rankedItems = matching
@@ -492,6 +510,7 @@ module.exports = {
   resolveMyItem,
   deleteMyItem,
   getItemById,
+  getItemStats,
   getItems,
   searchItems,
   searchItemsByImage,
