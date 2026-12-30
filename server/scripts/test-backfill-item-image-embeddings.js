@@ -28,6 +28,10 @@ require.cache[itemPath] = {
   filename: itemPath,
   loaded: true,
   exports: {
+    updateOne: async (filter) => {
+      assert.equal(filter.imageIndexRevision, null);
+      return { matchedCount: 1 };
+    },
     find: () => ({
       select: () => ({
         sort: () => ({ lean: async () => items }),

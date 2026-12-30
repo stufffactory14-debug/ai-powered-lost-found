@@ -4,6 +4,7 @@ const {
 } = require("../config/gemini");
 const { getImageCollection } = require("../config/chroma");
 const { vectorMetadata } = require("./itemLocationService");
+const { chromaDeadline } = require("./providerDeadline");
 
 const { ALLOWED_IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, validImage } = require("./imageValidation");
 
@@ -56,7 +57,7 @@ async function downloadImage(imageUrl) {
   return { buffer, mimeType };
 }
 
-async function indexItemImage(item) {
+async function indexItemImage(item, checkLease) {
   if (!item || typeof item.imageUrl !== "string" || !item.imageUrl.trim()) {
     throw new Error("Item image URL is required for image indexing.");
   }
@@ -68,9 +69,10 @@ async function indexItemImage(item) {
     throw new Error(`Item image embedding must contain exactly ${EMBEDDING_DIMENSION} values.`);
   }
 
-  const collection = await getImageCollection();
+  const collection = await getImageCollection(chromaDeadline());
   const itemId = item._id.toString();
 
+  await checkLease?.();
   await collection.upsert({
     ids: [itemId],
     embeddings: [embedding],

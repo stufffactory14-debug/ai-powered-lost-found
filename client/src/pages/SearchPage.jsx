@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import Icon from "../components/Icon";
 import BrowsingLocation from "../components/BrowsingLocation";
@@ -22,11 +22,14 @@ function SearchPage() {
   const [hasSearched, setHasSearched] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
-  const latestRequestRef = useRef(0);
+  const [degraded, setDegraded] = useState(false);
+  const current = useRef(null);
+  useEffect(() => () => current.current?.abort(), []);
 
   function changeSearchScope(value) {
     if (locationKey(value) === locationKey(location)) return;
-    latestRequestRef.current++;
+    current.current?.abort();
+    setDegraded(false);
     setLocation(value);
     setItems([]);
     setHasSearched(false);
@@ -42,25 +45,32 @@ function SearchPage() {
   async function runSearch(rawQuery, scope = location) {
     const trimmedQuery = rawQuery.trim();
     if (!trimmedQuery || isLoading) return;
-    const requestId = latestRequestRef.current + 1;
-    latestRequestRef.current = requestId;
+    const request = new AbortController();
+    current.current = request;
+    setDegraded(false);
     setQuery(trimmedQuery);
     setError("");
     setItems([]);
     setHasSearched(true);
     setIsLoading(true);
     try {
-      const response = await api.get("/items/search", { params: { q: trimmedQuery, limit: SEARCH_LIMIT, ...locationParams(scope) } });
+      const response = await api.get("/items/search", {
+        params: { q: trimmedQuery, limit: SEARCH_LIMIT, ...locationParams(scope) },
+        signal: request.signal, timeout: 75000,
+      });
       const responseItems = response?.data?.items;
       if (!Array.isArray(responseItems)) throw new Error("Unexpected search response");
-      if (requestId === latestRequestRef.current) setItems(responseItems);
+      if (!request.signal.aborted) {
+        setDegraded(response.data.degraded === true);
+        setItems(responseItems);
+      }
     } catch (requestError) {
-      if (requestId === latestRequestRef.current) {
+      if (!request.signal.aborted) {
         setItems([]);
         setError(requestError.response?.data?.message || "Search is unavailable right now. Please try again.");
       }
     } finally {
-      if (requestId === latestRequestRef.current) setIsLoading(false);
+      if (!request.signal.aborted) setIsLoading(false);
     }
   }
 
@@ -156,12 +166,15 @@ function SearchPage() {
 
         <div aria-labelledby="image-search-tab" hidden={activeTab !== "image"} id="image-search-panel" role="tabpanel">
           <motion.div animate={activeTab === "image" ? { opacity: 1, y: 0 } : { opacity: 0, y: reduced ? 0 : 8 }} initial={false} transition={panelMotion.transition}>
-            <FindMatchPage ItemCard={ItemCard} location={location} onSearchAllLocations={() => changeSearchScope(ALL_LOCATIONS)} />
+            <FindMatchPage ItemCard={ItemCard} location={location} onSearchAllLocations={() => changeSearchScope(ALL_LOCATIONS)} onTextSearch={() => selectTab("text")} />
           </motion.div>
         </div>
       </section>
 
       <div hidden={activeTab !== "text"}>
+        {degraded && <p role="status" className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+          AI search is temporarily unavailable. Using basic text search with spelling support for now.
+        </p>}
         <AnimatePresence initial={false} mode="popLayout">
           {error && (
             <motion.div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-800" key="error" role="alert" {...panelMotion}>
@@ -171,7 +184,7 @@ function SearchPage() {
           {isLoading && <motion.div className="pointer-events-none" key="loading" {...panelMotion}><SearchProgress>Finding semantically related reports…</SearchProgress></motion.div>}
           {!isLoading && hasSearched && !error && items.length === 0 && (
             <motion.div className="surface pointer-events-none mt-4 grid justify-items-center p-7 text-center sm:p-10" key="empty" {...panelMotion}>
-              <span className="icon-tile"><Icon name="search" /></span><h2 className="mt-3 text-lg font-semibold">No possible matches found</h2><p className="mt-1 text-sm text-slate-600">Try adding more identifying details to your description.</p>
+              <span className="icon-tile"><Icon name="search" /></span><h2 className="mt-3 text-lg font-semibold">{degraded ? "No basic text matches" : "No possible matches found"}</h2><p className="mt-1 text-sm text-slate-600">{degraded ? "Try fewer keywords or retry AI search later." : "Try adding more identifying details to your description."}</p>
             </motion.div>
           )}
           {!isLoading && items.length > 0 && (

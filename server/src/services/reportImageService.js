@@ -4,12 +4,13 @@ const { cloudinary } = require("../config/cloudinary");
 function uploadImage(buffer) {
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
-      { resource_type: "image", folder: "lost-and-found", allowed_formats: ["jpg", "jpeg", "png"], overwrite: false },
+      { resource_type: "image", folder: "lost-and-found", allowed_formats: ["jpg", "jpeg", "png"], overwrite: false, timeout: 20000 },
       (error, result) => {
         if (error || !result?.secure_url) return reject(error || new Error("Image upload failed."));
         resolve({ imageUrl: result.secure_url, imagePublicId: result.public_id });
       },
     );
+    stream.on?.("error", reject);
     stream.end(buffer);
   });
 }
@@ -24,19 +25,17 @@ function reportPublicId(imageUrl) {
 }
 
 async function discardUnusedImage({ imageUrl, imagePublicId }) {
-  if (!imageUrl) return;
-  try {
-    const publicId = reportPublicId(imageUrl);
-    if (!publicId || (imagePublicId && imagePublicId !== publicId)) {
-      console.warn("Skipped photo cleanup: unrecognized asset.");
-      return;
-    }
-    if (await Item.exists({ $or: [{ imageUrl }, { imagePublicId: publicId }] })) return;
-    const result = await cloudinary.uploader.destroy(publicId, { resource_type: "image", invalidate: true });
-    if (!["ok", "not found"].includes(result?.result)) throw new Error("Cleanup failed.");
-  } catch {
-    console.warn("Report photo cleanup requires attention.");
+  const publicId = reportPublicId(imageUrl);
+  if (!publicId || (imagePublicId && imagePublicId !== publicId)) {
+    return false;
   }
+  // Legacy URLs can reference the same public ID with another version,
+  // transformation or extension. The ID above has a restricted alphabet.
+  const alias = new RegExp(`/${publicId}(?:[.?#]|$)`);
+  if (await Item.exists({ $or: [{ imageUrl }, { imagePublicId: publicId }, { imageUrl: alias }] })) return true;
+  const result = await cloudinary.uploader.destroy(publicId, { resource_type: "image", invalidate: true, timeout: 10000 });
+  if (!["ok", "not found"].includes(result?.result)) throw new Error("Cleanup failed.");
+  return true;
 }
 
 module.exports = { uploadImage, discardUnusedImage };

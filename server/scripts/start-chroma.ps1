@@ -1,4 +1,13 @@
+param([switch]$Optional)
+
 $ErrorActionPreference = 'Stop'
+# The root dev command uses --kill-others. Keep its optional service slot
+# alive on failure so a missing vector server cannot take down the API.
+trap {
+  if (-not $Optional) { break }
+  Write-Warning 'ChromaDB unavailable. Basic text search remains available. Run npm run chroma from server to retry.'
+  while ($true) { Start-Sleep -Seconds 10 }
+}
 $chromaExecutable = Join-Path $env:USERPROFILE 'chroma-venv\Scripts\chroma.exe'
 $dataDirectory = Join-Path (Split-Path -Parent $PSScriptRoot) 'chroma-data'
 $heartbeat = 'http://127.0.0.1:8000/api/v2/heartbeat'
@@ -27,4 +36,5 @@ if ($occupiedPort) {
 
 Write-Host "Starting ChromaDB with the existing persistent data directory."
 & $chromaExecutable run --path $dataDirectory --host 127.0.0.1 --port 8000
+if ($Optional) { throw 'ChromaDB stopped.' }
 exit $LASTEXITCODE

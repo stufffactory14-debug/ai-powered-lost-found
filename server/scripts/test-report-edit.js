@@ -8,6 +8,15 @@ const mongoose = require("mongoose");
 const Item = require("../src/models/Item");
 const Claim = require("../src/models/Claim");
 const User = require("../src/models/User");
+const ReportCleanup = require("../src/models/ReportCleanup");
+const pending = new Map();
+mongoose.connection.transaction = async (work) => work({});
+ReportCleanup.collection.insertOne = async (task) => {
+  pending.set(String(task._id), task);
+  return { insertedId: task._id };
+};
+ReportCleanup.collection.deleteOne = async ({ _id }) => ({ deletedCount: Number(pending.delete(String(_id))) });
+ReportCleanup.collection.updateOne = async () => ({ matchedCount: 1 });
 
 process.env.JWT_SECRET = randomBytes(32).toString("hex");
 process.env.JWT_EXPIRES_IN = "5m";
@@ -93,6 +102,11 @@ function collection(kind) {
 
 function embed(kind) {
   events.push(kind + ":embed");
+  if (failure === "lost-lease") {
+    // A worker resumed after its lease expired and a newer edit won.
+    Object.assign(report, { editRevision: 2, textIndexRevision: 2, textIndexStatus: "SUCCEEDED", indexLeaseUntil: null });
+    vectors.text = { revision: 2 };
+  }
   if (failure === kind) throw new Error("fixture");
   return Array(3072).fill(0.1);
 }
@@ -102,6 +116,7 @@ Object.assign(require("../src/config/gemini"), {
 Object.assign(require("../src/config/chroma"), {
   getTextCollection: () => collection("text"), getExistingTextCollection: () => collection("text"),
   getImageCollection: () => collection("image"),
+  getExistingImageCollection: () => collection("image"),
 });
 Object.assign(require("../src/config/cloudinary"), {
   isCloudinaryConfigured: () => true,
@@ -143,6 +158,7 @@ before(async () => {
 after(() => { global.fetch = originalFetch; server.close(); });
 
 beforeEach(() => {
+  pending.clear();
   events = [];
   vectors = { text: {}, image: {} };
   locked = failure = duringUpload = null;
@@ -252,6 +268,12 @@ test("replacement persists before old photo cleanup, updates only the image, and
   assert.equal(report.imageUrl, newUrl);
   assert.equal(report.imagePublicId, "lost-and-found/new");
   assert.deepEqual(events, ["uploaded", "saved", "destroy:lost-and-found/old", "image:embed", "image:upsert"]);
+  assert.equal(pending.size, 1);
+  failure = null;
+  const { processCleanup } = require("../src/services/reportCleanupService");
+  assert.equal(await processCleanup([...pending.values()][0]), true);
+  assert.equal(pending.size, 0);
+  assert.equal(events.at(-1), "destroy:lost-and-found/old");
   const [match] = await search("image");
   assert.equal(match.imageUrl, newUrl);
   assert.equal(match.imageIndexRevision, undefined);
@@ -334,4 +356,28 @@ test("metadata retries never call Gemini for existing vectors", async () => {
   await retryItemIndexing({ ...report });
   assert.deepEqual(events, ["text:metadata", "image:metadata"]);
   assert.equal(report.imageIndexStatus, "SUCCEEDED");
+});
+
+test("a superseded worker cannot upsert or finalize an obsolete revision", async () => {
+  failure = "lost-lease";
+  assert.equal((await patch({ title: "First edit" })).status, 200);
+  assert.deepEqual(events, ["saved", "text:embed"]);
+  assert.equal(report.textIndexRevision, 2);
+  assert.equal(report.textIndexStatus, "SUCCEEDED");
+  assert.equal(vectors.text.revision, 2);
+});
+
+test("failed photo work retries independently and never discards a shared image", async () => {
+  const { discardUnusedImage } = require("../src/services/reportImageService");
+  assert.equal(await discardUnusedImage({ imageUrl: oldUrl }), true);
+  assert.deepEqual(events, []);
+  failure = "image";
+  const response = await patch({ title: "New report" }, {});
+  assert.equal(response.status, 200);
+  assert.equal(report.textIndexStatus, "SUCCEEDED");
+  assert.equal(report.imageIndexStatus, "FAILED");
+  failure = null;
+  events = [];
+  await retryItemIndexing({ ...report });
+  assert.deepEqual(events, ["image:embed", "image:upsert"]);
 });

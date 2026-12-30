@@ -2,6 +2,7 @@ import axios from "axios";
 import { getStoredAuth, removeStoredAuth } from "../utils/authStorage.js";
 
 const api = axios.create({
+  timeout: 30000,
   baseURL: import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api",
 });
 

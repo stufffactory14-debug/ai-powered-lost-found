@@ -40,6 +40,9 @@ function validateEnvironment(env = process.env) {
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
       || url.pathname !== "/" || url.search || url.hash) invalid("CHROMA_URL");
   }
+  for (const key of ["GEMINI_TIMEOUT_MS", "CHROMA_TIMEOUT_MS"]) {
+    if (env[key] !== undefined && (!/^\d+$/.test(env[key]) || Number(env[key]) < 500 || Number(env[key]) > 30000)) invalid(key);
+  }
   if (env.NODE_ENV === "production") {
     for (const key of ["GEMINI_API_KEY", "CHROMA_URL", "CHROMA_TEXT_COLLECTION",
       "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"]) {

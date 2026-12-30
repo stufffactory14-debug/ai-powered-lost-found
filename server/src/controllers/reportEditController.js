@@ -4,7 +4,8 @@ const Item = require("../models/Item");
 const { isCloudinaryConfigured } = require("../config/cloudinary");
 const { ALLOWED_CATEGORIES } = require("../services/itemCategorizationService");
 const { parseReportLocation } = require("../services/itemLocationService");
-const { uploadImage, discardUnusedImage } = require("../services/reportImageService");
+const { uploadImage } = require("../services/reportImageService");
+const { saveWithCleanup, discardFailedUpload } = require("../services/reportCleanupService");
 const { indexItem, noActiveIndexLease, planEditIndexes } = require("../services/itemIndexingService");
 
 const allowed = new Set([
@@ -86,18 +87,20 @@ async function editReport(req, res) {
 
     // Submission increments requestRevision transactionally. This compare-and-set
     // also catches concurrent edits, acceptance, resolution and indexing work.
-    saved = await Item.findOneAndUpdate({
+    const save = (session) => Item.findOneAndUpdate({
       ...owner, status: "ACTIVE", acceptedClaimId: null,
       requestRevision: item.requestRevision ?? null,
       editRevision: item.editRevision ?? null,
       updatedAt: item.updatedAt ?? null,
       ...noActiveIndexLease(),
-    }, update, { returnDocument: "after", runValidators: true });
+    }, update, { returnDocument: "after", runValidators: true, session });
+    saved = "imageUrl" in edit.changes && item.imageUrl
+      ? await saveWithCleanup(item, false, save)
+      : await save();
     if (!saved) {
-      if (upload) await discardUnusedImage(upload);
+      if (upload) await discardFailedUpload(upload);
       return fail(409, conflict);
     }
-    if ("imageUrl" in edit.changes && item.imageUrl) await discardUnusedImage(item);
 
     let recovery = false;
     try {
@@ -111,7 +114,7 @@ async function editReport(req, res) {
       message: recovery ? "Report saved. Search indexing needs recovery. No need to resubmit." : "Report updated successfully.",
     });
   } catch (error) {
-    if (upload && !saved) await discardUnusedImage(upload);
+    if (upload && !saved) await discardFailedUpload(upload);
     console.error("Report update failed:", error.name);
     return fail(500, "Unable to confirm the update. Refresh My Items before retrying.");
   }

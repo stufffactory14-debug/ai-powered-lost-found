@@ -3,6 +3,7 @@ const { indexItemText } = require("./itemEmbeddingService");
 const { indexItemImage } = require("./itemImageEmbeddingService");
 const { getExistingTextCollection, getImageCollection } = require("../config/chroma");
 const { vectorMetadata } = require("./itemLocationService");
+const { chromaDeadline } = require("./providerDeadline");
 
 const DEFAULT_MAX_RETRIES = 3;
 const MAX_ALLOWED_RETRIES = 10;
@@ -18,13 +19,13 @@ function isSuccessful(status) {
   return status === "SUCCEEDED";
 }
 
-function isEligible(status, attempts, force) {
-  if (force) return true;
-  if (isSuccessful(status)) return false;
+function isEligible(status, attempts, repairMissing) {
+  if (isSuccessful(status) && !repairMissing) return false;
   return (Number(attempts) || 0) < getMaxRetries();
 }
 
 function failureCode(error, operation) {
+  if (error?.status === 429) return `${operation}_QUOTA`;
   const name = error && typeof error.name === "string" ? error.name : "Error";
   if (name === "ValidationError") return `${operation}_VALIDATION_FAILED`;
   if (name === "AbortError" || name === "TimeoutError") return `${operation}_TIMEOUT`;
@@ -61,14 +62,17 @@ function planEditIndexes(item, changes) {
   return { updates, kinds };
 }
 
-async function syncVector(item, kind, operation) {
+async function syncVector(item, kind, operation, checkLease) {
   if (operation === "EMBED") {
-    return kind === "text" ? indexItemText(item) : indexItemImage(item);
+    return kind === "text" ? indexItemText(item, checkLease) : indexItemImage(item, checkLease);
   }
 
-  const collection = kind === "text" ? await getExistingTextCollection() : await getImageCollection();
+  const collection = await (kind === "text" ? getExistingTextCollection : getImageCollection)(chromaDeadline());
   const ids = [String(item._id)];
-  if (operation === "DELETE") return collection.delete({ ids });
+  if (operation === "DELETE") {
+    await checkLease();
+    return collection.delete({ ids });
+  }
 
   // Chroma silently ignores updates to missing IDs. Schedule missing vectors
   // for repair instead of reporting success or embedding during a location edit.
@@ -76,6 +80,7 @@ async function syncVector(item, kind, operation) {
   if (!existing.ids.includes(ids[0])) {
     throw Object.assign(new Error("Missing vector"), { code: "VECTOR_MISSING" });
   }
+  await checkLease();
   await collection.update({ ids, metadatas: [vectorMetadata(item, kind)] });
 }
 
@@ -83,10 +88,10 @@ function noActiveIndexLease() {
   return { $or: [{ indexLeaseUntil: null }, { indexLeaseUntil: { $lte: new Date() } }] };
 }
 
-async function runIndex(item, kind, { force = false } = {}) {
+async function runIndex(item, kind, { repairMissing = false } = {}) {
   const prefix = `${kind}Index`;
   const status = item[`${prefix}Status`];
-  const operation = item[`${prefix}Operation`] || "EMBED";
+  const operation = repairMissing ? "EMBED" : item[`${prefix}Operation`] || "EMBED";
   const previous = item[`${prefix}Attempts`] || 0;
   const revision = item[`${prefix}Revision`] ?? null;
   if (kind === "image" && !item.imageUrl && operation !== "DELETE") {
@@ -96,7 +101,7 @@ async function runIndex(item, kind, { force = false } = {}) {
     }
     return { status: "NOT_APPLICABLE", skipped: true };
   }
-  if ((status === "NOT_APPLICABLE" && operation === "DELETE") || !isEligible(status, previous, force)) {
+  if ((status === "NOT_APPLICABLE" && operation === "DELETE") || !isEligible(status, previous, repairMissing)) {
     return { status, skipped: true };
   }
 
@@ -106,14 +111,19 @@ async function runIndex(item, kind, { force = false } = {}) {
   const attempts = previous + 1;
   const indexLeaseUntil = new Date(Date.now() + 5 * 60_000);
   const start = {
+    [`${prefix}Operation`]: operation,
     [`${prefix}Status`]: "PENDING",
     [`${prefix}Attempts`]: attempts,
     [`${prefix}LastAttemptAt`]: new Date(),
     [`${prefix}LastErrorCode`]: null,
   };
-  const locked = await Item.updateOne({
+  const snapshot = {
     ...indexKey,
     editRevision: item.editRevision ?? null,
+    ...(operation !== "DELETE" && { status: "ACTIVE" }),
+  };
+  const locked = await Item.updateOne({
+    ...snapshot,
     [`${prefix}Attempts`]: previous || { $in: [0, null] },
     ...noActiveIndexLease(),
   }, { $set: { ...start, indexLeaseUntil } });
@@ -123,14 +133,23 @@ async function runIndex(item, kind, { force = false } = {}) {
   const finish = {};
   let result;
   try {
-    await syncVector(item, kind, operation);
+    await syncVector(item, kind, operation, async () => {
+      // Check again after slow provider calls. Never dispatch a write close
+      // to lease expiry, even if the process paused during embedding.
+      if (!await Item.exists({ ...snapshot, indexLeaseUntil })
+        || indexLeaseUntil.getTime() - Date.now() <= 30000) {
+        throw new Error("Index lease expired or report changed.");
+      }
+    });
     result = { status: operation === "DELETE" ? "NOT_APPLICABLE" : "SUCCEEDED", attempts };
     if (operation !== "DELETE") finish[`${prefix}edAt`] = new Date();
   } catch (error) {
     const code = failureCode(error, `${kind.toUpperCase()}_INDEX`);
-    if (error.code === "VECTOR_MISSING") finish[`${prefix}Operation`] = "EMBED";
+    if (error?.code === "VECTOR_MISSING") finish[`${prefix}Operation`] = "EMBED";
+    // A local cooldown did not issue an API call. Keep the retry budget.
+    if (error?.code === "QUOTA_COOLDOWN") finish[`${prefix}Attempts`] = previous;
     finish[`${prefix}LastErrorCode`] = code;
-    result = { status: "FAILED", attempts, errorCode: code };
+    result = { status: "FAILED", attempts: finish[`${prefix}Attempts`] ?? attempts, errorCode: code };
     console.error("Item indexing failed:", code);
   }
   finish[`${prefix}Status`] = result.status;

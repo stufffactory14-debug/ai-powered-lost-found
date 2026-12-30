@@ -51,10 +51,11 @@ function MatchCard({ item }) {
   );
 }
 
-function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearchAllLocations }) {
+function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearchAllLocations, onTextSearch }) {
   const reduced = useReducedMotion();
   const fileInputRef = useRef(null);
-  const latestRequest = useRef(0);
+  const current = useRef(null);
+  useEffect(() => () => current.current?.abort(), []);
   const [image, setImage] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [items, setItems] = useState([]);
@@ -72,7 +73,7 @@ function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearc
 
   function handleImageChange(event) {
     const selectedImage = event.target.files?.[0] || null;
-    latestRequest.current++;
+    current.current?.abort();
     setIsLoading(false);
     setError("");
     setItems([]);
@@ -103,7 +104,7 @@ function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearc
   }
 
   function removeImage() {
-    latestRequest.current++;
+    current.current?.abort();
     setIsLoading(false);
     setImage(null);
     setPreviewUrl("");
@@ -121,7 +122,9 @@ function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearc
       return;
     }
 
-    const requestId = ++latestRequest.current;
+    current.current?.abort();
+    const request = new AbortController();
+    current.current = request;
     setResultScope(requestScope);
     setError("");
     setItems([]);
@@ -131,17 +134,21 @@ function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearc
     formData.append("image", image);
 
     try {
-      const response = await api.post("/items/search/image", formData, { params: { limit: 5, ...locationParams(scope) } });
+      const response = await api.post("/items/search/image", formData, {
+        params: { limit: 5, ...locationParams(scope) }, signal: request.signal, timeout: 75000,
+      });
       const responseItems = response?.data?.items;
       if (!Array.isArray(responseItems)) throw new Error("Unexpected image search response");
-      if (requestId === latestRequest.current) setItems(responseItems);
+      if (!request.signal.aborted) setItems(responseItems);
     } catch (requestError) {
-      if (requestId === latestRequest.current) {
+      if (!request.signal.aborted) {
         setItems([]);
-        setError(requestError.response?.data?.message || "Image search is unavailable right now. Please try again.");
+        setError(requestError.response?.status === 503 || !requestError.response
+          ? "Photo matching is temporarily unavailable. Your photo is still selected. Try again in a moment."
+          : requestError.response.data?.message || "Could not search this photo. Please try again.");
       }
     } finally {
-      if (requestId === latestRequest.current) setIsLoading(false);
+      if (!request.signal.aborted) setIsLoading(false);
     }
   }
 
@@ -188,7 +195,9 @@ function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearc
             </div>
           )}
 
-          <AnimatePresence initial={false} mode="popLayout">{visibleScope && error && <motion.p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert" {...feedbackMotion}>{error}</motion.p>}</AnimatePresence>
+          <AnimatePresence initial={false} mode="popLayout">{visibleScope && error && <motion.p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert" {...feedbackMotion}>
+            {error} {onTextSearch && <button type="button" className="font-semibold underline" onClick={onTextSearch}>Search by description</button>}
+          </motion.p>}</AnimatePresence>
           <button className="btn-primary mt-4 w-full sm:w-auto" disabled={(visibleScope && isLoading) || !image} type="submit">
             {visibleScope && isLoading ? "Finding matches..." : "Find matches"}
           </button>

@@ -3,7 +3,8 @@ require("dotenv").config();
 const mongoose = require("mongoose");
 const Item = require("../src/models/Item");
 const { getImageCollection } = require("../src/config/chroma");
-const { indexItemImage } = require("../src/services/itemImageEmbeddingService");
+const { runImageIndex } = require("../src/services/itemIndexingService");
+const { chromaDeadline } = require("../src/services/providerDeadline");
 
 async function runBackfill() {
   if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is missing.");
@@ -12,13 +13,14 @@ async function runBackfill() {
 
   try {
     const items = await Item.find({
+      status: "ACTIVE",
       imageUrl: { $exists: true, $type: "string", $ne: "" },
     })
-      .select("_id imageUrl type category stateId cityId imageIndexRevision")
+      .select("_id imageUrl type category stateId cityId editRevision imageIndexRevision imageIndexStatus imageIndexAttempts")
       .sort({ createdAt: 1 })
       .lean();
 
-    const collection = await getImageCollection();
+    const collection = await getImageCollection(chromaDeadline());
     const itemIds = items.map((item) => item._id.toString());
     const stored = itemIds.length > 0
       ? await collection.get({ ids: itemIds, include: ["metadatas"] })
@@ -34,8 +36,10 @@ async function runBackfill() {
       }
 
       try {
-        await indexItemImage(item);
-        counts.success += 1;
+        const result = await runImageIndex(item, { repairMissing: true });
+        if (result.skipped) counts.skipped += 1;
+        else if (result.status === "SUCCEEDED") counts.success += 1;
+        else counts.failed += 1;
       } catch {
         counts.failed += 1;
         console.error(`Image embedding failed for item ${itemId}.`);

@@ -1,4 +1,5 @@
 const { GoogleGenAI } = require("@google/genai");
+const { setTimeout: delay } = require("node:timers/promises");
 
 const EMBEDDING_MODEL = "gemini-embedding-2";
 const EMBEDDING_DIMENSION = 3072;
@@ -14,29 +15,71 @@ function getGeminiClient() {
   return new GoogleGenAI({ apiKey });
 }
 
-async function generateEmbedding(text) {
+const quotaUntil = new Map();
+
+// One deadline covers both attempts, backoff and reading the response body.
+async function request(method, { model, contents, config }, callerSignal) {
+  if (Date.now() < quotaUntil.get(model)) {
+    throw Object.assign(new Error("Gemini quota unavailable."), { status: 429, code: "QUOTA_COOLDOWN" });
+  }
+  const ai = getGeminiClient();
+  const timeout = Number(process.env.GEMINI_TIMEOUT_MS) || 12000;
+  const deadline = Date.now() + timeout;
+  const timer = AbortSignal.timeout(timeout);
+  const signal = callerSignal ? AbortSignal.any([timer, callerSignal]) : timer;
+  signal.throwIfAborted();
+  let onAbort;
+  const cancelled = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    for (let attempt = 1; ; attempt++) {
+      signal.throwIfAborted();
+      try {
+        return await Promise.race([ai.models[method]({
+          model, contents, config: { ...config, abortSignal: signal },
+        }), cancelled]);
+      } catch (error) {
+        signal.throwIfAborted();
+        const status = error?.status || error?.response?.status;
+        if (status === 429) quotaUntil.set(model, Date.now() + 30000);
+        const transient = status ? [408, 500, 502, 503, 504].includes(status)
+          : ["ECONNRESET", "ETIMEDOUT", "EAI_AGAIN", "UND_ERR_SOCKET"].includes(error?.cause?.code || error?.code);
+        if (!transient || attempt >= 2 || deadline - Date.now() < 1000) {
+          console.warn("Gemini request failed.", status === 429 ? "QUOTA" : transient ? "TRANSIENT" : "REQUEST");
+          throw error;
+        }
+        await delay(250 + Math.random() * 150, null, { signal });
+      }
+    }
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+async function generateEmbedding(text, signal) {
   if (typeof text !== "string" || !text.trim()) {
     throw new Error("Embedding text must be a non-empty string.");
   }
 
-  const ai = getGeminiClient();
-  const response = await ai.models.embedContent({
+  const response = await request("embedContent", {
     model: EMBEDDING_MODEL,
     contents: text,
     config: {
       outputDimensionality: EMBEDDING_DIMENSION,
     },
-  });
+  }, signal);
   const values = response.embeddings?.[0]?.values;
 
-  if (!Array.isArray(values) || values.length !== EMBEDDING_DIMENSION) {
+  if (!Array.isArray(values) || values.length !== EMBEDDING_DIMENSION || !values.every(Number.isFinite)) {
     throw new Error(`Gemini returned an invalid embedding length: ${values?.length || 0}.`);
   }
 
   return values;
 }
 
-async function generateImageEmbedding(imageBuffer, mimeType) {
+async function generateImageEmbedding(imageBuffer, mimeType, signal) {
   if (!Buffer.isBuffer(imageBuffer) || imageBuffer.length === 0) {
     throw new Error("Image data must be a non-empty buffer.");
   }
@@ -45,8 +88,7 @@ async function generateImageEmbedding(imageBuffer, mimeType) {
     throw new Error("Image MIME type is required.");
   }
 
-  const ai = getGeminiClient();
-  const response = await ai.models.embedContent({
+  const response = await request("embedContent", {
     model: EMBEDDING_MODEL,
     contents: [{
       inlineData: {
@@ -57,10 +99,10 @@ async function generateImageEmbedding(imageBuffer, mimeType) {
     config: {
       outputDimensionality: EMBEDDING_DIMENSION,
     },
-  });
+  }, signal);
   const values = response.embeddings?.[0]?.values;
 
-  if (!Array.isArray(values) || values.length !== EMBEDDING_DIMENSION) {
+  if (!Array.isArray(values) || values.length !== EMBEDDING_DIMENSION || !values.every(Number.isFinite)) {
     throw new Error(`Gemini returned an invalid image embedding length: ${values?.length || 0}.`);
   }
 
@@ -72,8 +114,7 @@ async function generateText({ model, contents, config }) {
     throw new Error("Gemini text prompt must be a non-empty string.");
   }
 
-  const ai = getGeminiClient();
-  const response = await ai.models.generateContent({
+  const response = await request("generateContent", {
     model: model || process.env.GEMINI_CATEGORIZATION_MODEL || DEFAULT_TEXT_GENERATION_MODEL,
     contents,
     config,

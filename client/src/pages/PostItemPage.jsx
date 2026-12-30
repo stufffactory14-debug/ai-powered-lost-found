@@ -112,11 +112,13 @@ function PostItemPage({ report, onCancel, onSaved }) {
 
     try {
       if (report) {
-        const { data } = await api.patch(`/items/${report._id}`, formData);
+        const { data } = await api.patch(`/items/${report._id}`, formData, { timeout: 180000 });
+        if (!data?.success) throw new Error("Unconfirmed edit.");
         onSaved(data.message || "Report updated successfully.");
         return;
       }
-      const response = await api.post("/items", formData);
+      const response = await api.post("/items", formData, { timeout: 180000 });
+      if (!response.data?.success || !response.data.item?._id) throw new Error("Unconfirmed report.");
       setForm({ ...initialForm, type: requestedType === "FOUND" ? "FOUND" : "LOST" });
       setImage(null);
       setPreviewUrl("");
@@ -125,7 +127,7 @@ function PostItemPage({ report, onCancel, onSaved }) {
       }
       setSuccess(response.data?.message || "Item posted successfully.");
     } catch (requestError) {
-      setError(requestError.response?.data?.message || (report ? "Unable to save changes. Check My Items before retrying." : "Unable to post item. Please try again."));
+      setError(requestError.response?.data?.message || "Could not confirm the save. Check My Items before retrying.");
     } finally {
       setIsLoading(false);
     }

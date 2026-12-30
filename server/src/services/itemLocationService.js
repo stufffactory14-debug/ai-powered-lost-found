@@ -114,10 +114,12 @@ function vectorMetadata(item, kind) {
   };
 }
 
-function chromaLocationFilter({ stateId, cityId }) {
-  if (!stateId) return {};
-  const state = { stateId: { $eq: stateId } };
-  return { where: cityId ? { $and: [state, { cityId: { $eq: cityId } }] } : state };
+function chromaLocationFilter({ stateId, cityId, category }) {
+  const filters = Object.entries({ stateId, cityId, category })
+    .filter(([, value]) => value)
+    .map(([key, value]) => ({ [key]: { $eq: value } }));
+  if (!filters.length) return {};
+  return { where: filters.length > 1 ? { $and: filters } : filters[0] };
 }
 
 module.exports = { locationCatalog, parseLocationSelection, parseReportLocation, locationMetadata, vectorMetadata, chromaLocationFilter };

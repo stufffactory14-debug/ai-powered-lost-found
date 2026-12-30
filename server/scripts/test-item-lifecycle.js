@@ -10,14 +10,37 @@ let claimCount = 0;
 let deletedIds = [];
 let concurrentEdit = false;
 
-require.cache[mongoosePath] = { id: mongoosePath, filename: mongoosePath, loaded: true, exports: { isValidObjectId: (id) => /^item-/.test(id) } };
+const cleanupPath = require.resolve("../src/models/ReportCleanup");
+const pending = new Map();
+let failText = true;
+let failMongo = false;
+const session = {};
+require.cache[mongoosePath] = { id: mongoosePath, filename: mongoosePath, loaded: true, exports: {
+  isValidObjectId: (id) => /^item-/.test(id),
+  connection: { transaction: (work) => work(session) },
+} };
+require.cache[cleanupPath] = { id: cleanupPath, filename: cleanupPath, loaded: true, exports: {
+  create: async (tasks, options) => {
+    assert.equal(options.session, session);
+    return tasks.map((task) => {
+      task._id = task.kind;
+      pending.set(task._id, task);
+      return task;
+    });
+  },
+  deleteOne: async ({ _id }) => pending.delete(_id),
+  updateOne: async () => {},
+} };
 require.cache[itemPath] = { id: itemPath, filename: itemPath, loaded: true, exports: {
   schema: { path: () => ({ enumValues: ["LOST", "FOUND"] }) },
   find: () => ({ sort: () => [] }),
   findById: () => ({ populate: async () => item }),
   findOne: async (filter) => filter.userId === item.userId && filter._id === item._id ? item : null,
   findOneAndUpdate: async (filter, update) => (filter.userId === item.userId && filter._id === item._id && filter.status === item.status ? (item.status = update.$set.status, item) : null),
-  deleteOne: async (filter) => {
+  exists: async ({ _id }) => !deletedIds.includes(_id),
+  deleteOne: async (filter, options) => {
+    assert.equal(options.session, session);
+    if (failMongo) throw new Error("fixture");
     assert.equal(filter.userId, item.userId);
     assert.equal(filter.editRevision, item.editRevision ?? null);
     if (concurrentEdit) return { deletedCount: 0 };
@@ -30,8 +53,11 @@ require.cache[claimPath] = { id: claimPath, filename: claimPath, loaded: true, e
   exists: async ({ claimedBy, status }) => claimedBy === "accepted-user" && status === "ACCEPTED",
 } };
 require.cache[chromaPath] = { id: chromaPath, filename: chromaPath, loaded: true, exports: {
-  getExistingTextCollection: async () => ({ delete: async ({ ids }) => deletedIds.push(`text:${ids[0]}`) }),
-  getImageCollection: async () => ({ delete: async ({ ids }) => deletedIds.push(`image:${ids[0]}`) }),
+  getExistingTextCollection: async () => {
+    if (failText) throw new Error("Chroma unavailable");
+    return { delete: async ({ ids }) => deletedIds.push(`text:${ids[0]}`) };
+  },
+  getExistingImageCollection: async () => ({ delete: async ({ ids }) => deletedIds.push(`image:${ids[0]}`) }),
   getImageCollectionName: () => "lost_found_image_embeddings",
 } };
 const { getMyItems, getItemById, resolveMyItem, deleteMyItem } = require(controllerPath);
@@ -51,10 +77,23 @@ function responseFor() { const response = { statusCode: 200, body: null }; retur
   assert.equal(result.response.statusCode, 409);
   assert.deepEqual(deletedIds, []);
   concurrentEdit = false;
+  failMongo = true;
+  result = responseFor();
+  await deleteMyItem({ params: { id: "item-1" }, userId: "owner-1" }, result.res);
+  assert.equal(result.response.statusCode, 500);
+  assert.deepEqual(deletedIds, []);
+  assert.equal(pending.size, 0);
+  failMongo = false;
   result = responseFor();
   await deleteMyItem({ params: { id: "item-1" }, userId: "owner-1" }, result.res);
   assert.equal(result.response.statusCode, 200);
-  assert.deepEqual(deletedIds, ["item-1", "text:item-1", "image:item-1"]);
+  assert.deepEqual(deletedIds, ["item-1", "image:item-1"]);
+  assert.deepEqual([...pending.keys()], ["text"]);
+  failText = false;
+  const { processCleanup } = require("../src/services/reportCleanupService");
+  assert.equal(await processCleanup(pending.get("text")), true);
+  assert.equal(pending.size, 0);
+  assert.deepEqual(deletedIds, ["item-1", "image:item-1", "text:item-1"]);
   item.status = "HANDOVER_PENDING";
   const params = { id: "item-1" };
   result = responseFor();

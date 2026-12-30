@@ -1,54 +1,43 @@
-require("dotenv").config();
-
+require("dotenv").config({ quiet: true });
 const mongoose = require("mongoose");
+const connectDatabase = require("../src/config/db");
 const Item = require("../src/models/Item");
-const { retryItemIndexing, getMaxRetries } = require("../src/services/itemIndexingService");
+const { retryItemIndexing, getMaxRetries, noActiveIndexLease } = require("../src/services/itemIndexingService");
+
+function eligible(kind) {
+  return {
+    [`${kind}IndexStatus`]: { $in: ["PENDING", "FAILED"] },
+    $or: [{ [`${kind}IndexAttempts`]: null }, { [`${kind}IndexAttempts`]: { $lt: getMaxRetries() } }],
+  };
+}
 
 async function retryFailedItemIndexing() {
-  if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is missing.");
-
-  await mongoose.connect(process.env.MONGODB_URI);
+  await connectDatabase();
   const counts = { success: 0, skipped: 0, failed: 0 };
-
   try {
-    const maxRetries = getMaxRetries();
+    // Only retry recorded work. Do not re-embed untracked legacy reports.
     const items = await Item.find({
-      $or: [
-        { textIndexStatus: { $in: ["PENDING", "FAILED"] } },
-        { imageIndexStatus: { $in: ["PENDING", "FAILED"] } },
-        { textIndexStatus: { $exists: false } },
-        { imageIndexStatus: { $exists: false }, imageUrl: { $exists: true, $ne: "" } },
-      ],
-    }).sort({ createdAt: 1 });
+      $and: [noActiveIndexLease(), { $or: [
+        { status: "ACTIVE", ...eligible("text") },
+        { status: "ACTIVE", ...eligible("image") },
+        { imageIndexOperation: "DELETE", ...eligible("image") },
+      ] }],
+    }).sort({ updatedAt: 1, _id: 1 }).limit(50).lean();
 
     for (const item of items) {
-      const before = {
-        text: item.textIndexStatus,
-        image: item.imageIndexStatus,
-        textAttempts: Number(item.textIndexAttempts) || 0,
-        imageAttempts: Number(item.imageIndexAttempts) || 0,
-      };
-
-      const result = await retryItemIndexing(item);
-      const attempted = !result.text.skipped || !result.image.skipped;
-      const failed = result.text.status === "FAILED" || result.image.status === "FAILED";
-      const exhausted = result.text.status === "FAILED" && (Number(item.textIndexAttempts) || 0) >= maxRetries
-        || result.image.status === "FAILED" && (Number(item.imageIndexAttempts) || 0) >= maxRetries;
-
-      if (!attempted && !failed) {
-        counts.skipped += 1;
-      } else if (failed || exhausted) {
-        counts.failed += 1;
-      } else {
-        counts.success += 1;
+      try {
+        const results = Object.values(await retryItemIndexing(item));
+        if (results.some(({ status }) => status === "FAILED")) counts.failed++;
+        else if (results.every(({ skipped }) => skipped)) counts.skipped++;
+        else counts.success++;
+      } catch {
+        counts.failed++;
+        console.warn("Could not persist an indexing attempt.");
       }
-
-      console.log(`Item indexing retry ${item._id}: text=${result.text.status}, image=${result.image.status}, attempts=${before.textAttempts}/${before.imageAttempts}.`);
     }
-
     return counts;
   } finally {
-    await mongoose.disconnect().catch(() => {});
+    await mongoose.disconnect();
   }
 }
 
@@ -56,9 +45,10 @@ if (require.main === module) {
   retryFailedItemIndexing()
     .then(({ success, skipped, failed }) => {
       console.log(`Item indexing retry complete: success=${success}, skipped=${skipped}, failed=${failed}.`);
+      if (failed) process.exitCode = 1;
     })
-    .catch((error) => {
-      console.error(`Item indexing retry could not complete: ${error.name || "Error"}`);
+    .catch(() => {
+      console.error("Item indexing retry could not complete.");
       process.exitCode = 1;
     });
 }

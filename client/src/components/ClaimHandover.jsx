@@ -12,15 +12,27 @@ export default function ClaimHandover({ claimId, completedAt, onComplete }) {
   const reduced = useReducedMotion();
 
   async function run(action) {
+    if (busy) return;
     setBusy(true);
     setError("");
+    let saved = false;
     try {
-      if (action) await api.post(`/claims/${claimId}/${action}`);
+      if (action) {
+        const { data } = await api.post(`/claims/${claimId}/${action}`);
+        if (!data?.success) throw new Error("Unconfirmed change.");
+        saved = true;
+        if (action === "confirm-receipt") {
+          setHandover((current) => ({ ...current, completedAt: data.completedAt, status: "RESOLVED", canConfirm: false }));
+          onComplete();
+          return;
+        }
+        setHandover((current) => ({ ...current, consented: true }));
+      }
       const { data } = await api.get(`/claims/${claimId}/handover`);
       setHandover(data);
-      if (action === "confirm-receipt") onComplete();
     } catch (requestError) {
-      setError(requestError.response?.data?.message || "Unable to update handover. Please try again.");
+      setError(saved ? "Consent saved. Refresh handover to check contact availability."
+        : requestError.response?.data?.message || "Could not confirm the current status. Refresh handover before retrying.");
     } finally {
       setBusy(false);
     }

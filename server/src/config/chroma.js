@@ -18,8 +18,8 @@ function getChromaConfig() {
   };
 }
 
-function getChromaClient() {
-  return new ChromaClient(getChromaConfig());
+function getChromaClient(signal) {
+  return new ChromaClient({ ...getChromaConfig(), fetchOptions: { signal } });
 }
 
 function getTextCollectionName() {
@@ -36,8 +36,8 @@ function getImageCollectionName() {
   return process.env.CHROMA_IMAGE_COLLECTION || DEFAULT_IMAGE_COLLECTION_NAME;
 }
 
-async function getTextCollection() {
-  const client = getChromaClient();
+async function getTextCollection(signal) {
+  const client = getChromaClient(signal);
 
   return client.getOrCreateCollection({
     name: getTextCollectionName(),
@@ -46,8 +46,8 @@ async function getTextCollection() {
   });
 }
 
-async function getExistingTextCollection() {
-  const client = getChromaClient();
+async function getExistingTextCollection(signal) {
+  const client = getChromaClient(signal);
 
   return client.getCollection({
     name: getTextCollectionName(),
@@ -55,8 +55,8 @@ async function getExistingTextCollection() {
   });
 }
 
-async function getImageCollection() {
-  const client = getChromaClient();
+async function getImageCollection(signal) {
+  const client = getChromaClient(signal);
 
   return client.getOrCreateCollection({
     name: getImageCollectionName(),
@@ -65,11 +65,19 @@ async function getImageCollection() {
   });
 }
 
+async function getExistingImageCollection(signal) {
+  return getChromaClient(signal).getCollection({
+    name: getImageCollectionName(),
+    embeddingFunction: null,
+  });
+}
+
 module.exports = {
   getChromaClient,
   getImageCollection,
   getImageCollectionName,
   getExistingTextCollection,
+  getExistingImageCollection,
   getTextCollection,
   getTextCollectionName,
 };

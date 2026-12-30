@@ -70,7 +70,7 @@ require.cache[chromaPath] = {
   loaded: true,
   exports: {
     getExistingTextCollection: async () => ({}),
-    getImageCollection: async () => {
+    getExistingImageCollection: async () => {
       if (shouldFailChroma) throw new Error("Chroma unavailable");
       return { query: async () => queryResult };
     },
@@ -179,12 +179,14 @@ async function runSearch({ file = { mimetype: "image/png", buffer: Buffer.from("
 
   shouldFailEmbedding = true;
   response = await runSearch();
-  assert.equal(response.statusCode, 500);
+  assert.equal(response.statusCode, 503);
+  assert.equal(response.body.items, undefined);
   assert.equal(response.body.message, "Image search is temporarily unavailable.");
   shouldFailEmbedding = false;
   shouldFailChroma = true;
   response = await runSearch();
-  assert.equal(response.statusCode, 500);
+  assert.equal(response.statusCode, 503);
+  assert.equal(response.body.items, undefined);
   shouldFailChroma = false;
 
   response = await runSearch({ query: { limit: "0" } });

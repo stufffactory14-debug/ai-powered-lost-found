@@ -26,6 +26,8 @@
     "backfill:item-image-embeddings": "node scripts/backfill-item-image-embeddings.js",
     "test:backfill:item-image-embeddings": "node scripts/test-backfill-item-image-embeddings.js",
     "retry:item-indexing": "node scripts/retry-item-indexing.js",
+    "retry:report-cleanup": "node scripts/retry-report-cleanup.js",
+    "test:reliability": "node --test scripts/test-reliability.js",
     "test:item-indexing": "node scripts/test-item-indexing.js",
     "test:report-edit": "node --test scripts/test-report-edit.js",
     "test:item-indexing-failure-response": "node scripts/test-item-indexing-failure-response.js",

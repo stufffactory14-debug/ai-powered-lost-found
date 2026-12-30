@@ -64,6 +64,7 @@ function ClaimsPage() {
   }, [loadClaims, retry]);
 
   async function reviewClaim(claim, status) {
+    if (loading || actionClaimId || clarificationClaimId) return;
     setConfirmation(null);
 
     setActionClaimId(claim._id);
@@ -81,6 +82,7 @@ function ClaimsPage() {
   }
 
   async function requestClarification(claim) {
+    if (loading || actionClaimId || clarificationClaimId) return;
     const question = (clarificationQuestions[claim._id] || "").trim();
     if (!question) {
       setError("Please enter a clarification question.");
@@ -114,7 +116,7 @@ function ClaimsPage() {
       {loading && claims.length === 0 && <ResultSkeleton label="Loading received requests…" />}
       {!loading && !error && claims.length === 0 && <div className="empty-entry mt-10 rounded-2xl border border-dashed border-slate-300 bg-panel p-10 text-center"><h2 className="font-semibold text-slate-900">No claims to review</h2><p className="mt-2 text-sm text-slate-600">Ownership claims and recovery requests will appear here.</p></div>}
 
-      {!error && claims.length > 0 && <section aria-busy={loading} aria-label="Received claims" className="result-list mt-5 grid items-start gap-4 xl:grid-cols-2">
+      {claims.length > 0 && <section aria-busy={loading} aria-label="Received claims" className="result-list mt-5 grid items-start gap-4 xl:grid-cols-2">
         {claims.map((claim, index) => {
           const itemId = claimItemId(claim);
           const item = items[itemId];

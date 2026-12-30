@@ -35,11 +35,12 @@ function MyItemsPage() {
   }, [loadItems, retry]);
 
   async function updateItem({ item, action }) {
+    if (busy) return;
     setSuccess("");
     setConfirmation(null);
     setBusy(true);
     try {
-      if (action === "delete") await api.delete(`/items/${item._id}`);
+      if (action === "delete") await api.delete(`/items/${item._id}`, { timeout: 60000 });
       else await api.patch(`/items/${item._id}/status`, { status: "RESOLVED" });
       await loadItems();
     } catch (requestError) {

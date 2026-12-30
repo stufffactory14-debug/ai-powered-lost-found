@@ -77,11 +77,13 @@ function itemQuery(rows, fields = "") {
 }
 
 let providerCalls = 0;
+let outage;
 let lastVectorQuery;
 let textUpsert;
 function collection() {
   return {
     async query(options) {
+      if (outage === "chroma") throw new Error("private fixture");
       lastVectorQuery = options;
       const nearest = vectorMatches.filter(([item]) => !options.where || matches(item, options.where)).slice(0, options.nResults);
       return { ids: [nearest.map(([item]) => item._id)], distances: [nearest.map(([, distance]) => distance)] };
@@ -90,16 +92,23 @@ function collection() {
   };
 }
 mock("../src/models/Item", {
-  find: (filter, fields) => itemQuery(data.filter((item) => matches(item, filter)), fields),
+  find: (filter, fields) => {
+    if (outage === "database") throw new Error("private fixture");
+    return itemQuery(data.filter((item) => matches(item, filter)), fields);
+  },
   create: async (report) => { createdReport = { _id: itemId(999), ...report }; return createdReport; },
   schema: { path: () => ({ enumValues: ["FOUND", "LOST"] }) },
 });
 mock("../src/config/gemini", {
   EMBEDDING_DIMENSION: 3072,
-  generateEmbedding: async () => { providerCalls++; return vector; },
+  generateEmbedding: async () => {
+    providerCalls++;
+    if (outage === "gemini") throw new Error("private fixture");
+    return vector;
+  },
   generateImageEmbedding: async () => { providerCalls++; return vector; },
 });
-mock("../src/config/chroma", { getExistingTextCollection: collection, getTextCollection: collection, getImageCollection: collection });
+mock("../src/config/chroma", { getExistingTextCollection: collection, getTextCollection: collection, getExistingImageCollection: collection });
 mock("../src/services/itemIndexingService", {
   indexItem: async () => ({ text: { status: "SUCCEEDED" }, image: { status: "NOT_APPLICABLE" } }),
 });
@@ -208,4 +217,34 @@ test("image matching prefilters city and state, excludes inactive and self-owned
   const all = await call(searchItemsByImage, { file: image });
   assert.equal(lastVectorQuery.where, undefined);
   assert.deepEqual(ids(all.body), [remoteBag._id, legacy._id, stateBag._id, localBag._id]);
+});
+
+test("Gemini and Chroma outages retain scoped, public typo matches without distances", async () => {
+  const query = { ...bangalore, category: "Bags", q: "backpak" };
+  try {
+    for (outage of ["gemini", "chroma"]) {
+      const result = await call(searchItems, { query });
+      assert.equal(result.statusCode, 200);
+      assert.equal(result.body.degraded, true);
+      assert.equal(result.body.searchMode, "lexical");
+      assert.deepEqual(ids(result.body), [localBag._id]);
+      for (const field of ["distance", "userId", "verificationQuestion", "email", "phone"]) {
+        assert.equal(result.body.items[0][field], undefined);
+      }
+      const empty = await call(searchItems, { query: { ...query, q: "zzzx" } });
+      assert.equal(empty.body.degraded, true);
+      assert.deepEqual(empty.body.items, []);
+    }
+    outage = "database";
+    const failed = await call(searchItems, { query });
+    assert.equal(failed.statusCode, 503);
+    assert.equal(failed.body.items, undefined);
+    assert.doesNotMatch(JSON.stringify(failed.body), /private fixture/);
+  } finally {
+    outage = undefined;
+  }
+  const restored = await call(searchItems, { query });
+  assert.equal(restored.body.degraded, undefined);
+  assert.deepEqual(ids(restored.body), [localBag._id]);
+  assert.equal(restored.body.items[0].distance, 0.1);
 });

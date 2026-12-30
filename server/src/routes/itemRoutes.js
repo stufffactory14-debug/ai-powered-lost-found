@@ -27,7 +27,7 @@ const edit = {
   removeImage: (v) => v === true || v === "true",
 };
 
-router.get("/search", endpointLimit("TEXT_SEARCH", 5, 30), validate({ query: { ...search, q: 2000 } }), searchItems);
+router.get("/search", endpointLimit("TEXT_SEARCH", 5, 30), validate({ query: { ...search, q: 2000, category: 80 } }), searchItems);
 router.post("/search/image", authenticate, endpointLimit("IMAGE_SEARCH", 10, 12, true),
   readUpload, validate({ query: search }), checkImage, searchItemsByImage);
 router.get("/mine", authenticate, validate({ query: { type: 5, status: 16 } }), getMyItems);

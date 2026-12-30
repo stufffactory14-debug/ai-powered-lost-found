@@ -1,11 +1,13 @@
 const mongoose = require("mongoose");
+const { chromaDeadline, searchSignal } = require("../services/providerDeadline");
 const { mergeTextMatches } = require("../services/itemTextMatchingService");
 const { locationCatalog, parseLocationSelection, parseReportLocation, chromaLocationFilter } = require("../services/itemLocationService");
 const { newestFirst, parseItemPage, encodeItemCursor } = require("../services/itemPagination");
 const Item = require("../models/Item");
 const Claim = require("../models/Claim");
 const { isCloudinaryConfigured } = require("../config/cloudinary");
-const { uploadImage, discardUnusedImage } = require("../services/reportImageService");
+const { uploadImage } = require("../services/reportImageService");
+const { saveWithCleanup, discardFailedUpload } = require("../services/reportCleanupService");
 const { ALLOWED_IMAGE_MIME_TYPES } = require("../services/itemImageEmbeddingService");
 const { indexItem, noActiveIndexLease } = require("../services/itemIndexingService");
 const {
@@ -17,7 +19,7 @@ const {
   generateEmbedding,
   generateImageEmbedding,
 } = require("../config/gemini");
-const { getExistingTextCollection, getImageCollection } = require("../config/chroma");
+const { getExistingTextCollection, getExistingImageCollection } = require("../config/chroma");
 
 const ITEM_TYPES = ["LOST", "FOUND"];
 const ITEM_STATUSES = ["ACTIVE", "RESOLVED"];
@@ -139,11 +141,11 @@ async function createItem(req, res) {
         : "Item created successfully, but indexing requires recovery.",
     });
   } catch (error) {
-    if (upload && !item) await discardUnusedImage(upload);
-    console.error("Item creation failed:", error.name);
+    if (upload && !item) await discardFailedUpload(upload);
+    console.error("Item creation failed.");
     return res.status(500).json({
       success: false,
-      message: "Unable to create item.",
+      message: "Unable to confirm the report. Check My Items before retrying.",
     });
   }
 }
@@ -292,24 +294,19 @@ async function deleteMyItem(req, res) {
     const claimCount = await Claim.countDocuments({ itemId: id });
     if (claimCount > 0) return res.status(409).json({ success: false, message: "Items with claims cannot be deleted." });
 
-    const textCollection = await getExistingTextCollection();
-    const imageCollection = await getImageCollection();
-    const result = await Item.deleteOne({
-      _id: id, userId: req.userId, status: item.status, acceptedClaimId: null,
-      requestRevision: item.requestRevision ?? null, editRevision: item.editRevision ?? null,
-      ...noActiveIndexLease(),
+    const deleted = await saveWithCleanup(item, true, async (session) => {
+      const result = await Item.deleteOne({
+        _id: id, userId: req.userId, status: item.status, acceptedClaimId: null,
+        requestRevision: item.requestRevision ?? null, editRevision: item.editRevision ?? null,
+        ...noActiveIndexLease(),
+      }, { session });
+      return result.deletedCount === 1;
     });
-    if (result.deletedCount !== 1) return res.status(409).json({ success: false, message: "The report changed or is being indexed. Refresh and try again." });
-    // Only remove assets after the ownership and revision check has committed.
-    const ids = [String(item._id)];
-    const cleanup = await Promise.allSettled([
-      textCollection.delete({ ids }), imageCollection.delete({ ids }), discardUnusedImage(item),
-    ]);
-    if (cleanup.some(({ status }) => status === "rejected")) console.warn("Deleted report requires index cleanup.");
+    if (!deleted) return res.status(409).json({ success: false, message: "The report changed or is being indexed. Refresh and try again." });
     return res.status(200).json({ success: true, message: "Item deleted." });
   } catch (error) {
     console.error("Item deletion failed:", error.name || "Error");
-    return res.status(500).json({ success: false, message: "Unable to delete item. Search indexes were left unchanged." });
+    return res.status(500).json({ success: false, message: "Unable to confirm deletion. Refresh My Items before retrying." });
   }
 }
 
@@ -376,10 +373,27 @@ function currentVectorItem(item, kind, metadata) {
   const data = item.toObject ? item.toObject() : { ...item };
   const revision = data[`${kind}IndexRevision`];
   const status = data[`${kind}IndexStatus`];
-  if (revision && (status !== "SUCCEEDED" || revision !== metadata?.revision)) return null;
+  if ((revision ?? null) !== (metadata?.revision ?? null)) return null;
+  if (status && status !== "SUCCEEDED" && !item.$isDefault?.(`${kind}IndexStatus`)) return null;
   delete data[`${kind}IndexRevision`];
   delete data[`${kind}IndexStatus`];
   return data;
+}
+
+async function queryVectors(embedding, getCollection, fields, limit, signal) {
+  signal.throwIfAborted();
+  const collection = await getCollection(chromaDeadline(signal));
+  const result = await collection.query({
+    queryEmbeddings: [embedding],
+    nResults: limit,
+    include: ["metadatas", "distances"],
+    ...chromaLocationFilter(fields),
+  });
+  const ids = result.ids?.[0];
+  const distances = result.distances?.[0];
+  if (!Array.isArray(ids) || !Array.isArray(distances) || ids.length !== distances.length
+    || !distances.every(Number.isFinite)) throw new Error("Invalid vector response.");
+  return result;
 }
 
 async function searchItems(req, res) {
@@ -414,25 +428,29 @@ async function searchItems(req, res) {
   const selected = parseLocationSelection(req.query);
   if (selected.error) return res.status(400).json({ success: false, message: selected.error });
   const activeItems = { status: "ACTIVE", ...selected.fields };
+  if (req.query.category?.trim()) activeItems.category = req.query.category.trim();
+
+  const signal = searchSignal(res);
+  let result;
+  try {
+    const embedding = await generateEmbedding(query, signal);
+    result = await queryVectors(embedding, getExistingTextCollection, activeItems, limit, signal);
+  } catch {
+    if (signal.aborted) return;
+    console.warn("Semantic search unavailable. Using lexical search.");
+  }
 
   try {
-    const queryEmbedding = await generateEmbedding(query);
-    const collection = await getExistingTextCollection();
-    const result = await collection.query({
-      queryEmbeddings: [queryEmbedding],
-      nResults: limit,
-      include: ["metadatas", "distances"],
-      ...chromaLocationFilter(selected.fields),
-    });
-    const rankedIds = result.ids?.[0] || [];
-    const distances = result.distances?.[0] || [];
+    const rankedIds = result?.ids[0] || [];
+    const distances = result?.distances[0] || [];
     const maxDistance = getSearchMaxDistance();
     const matchingIds = rankedIds.filter((id, index) => {
       const distance = distances[index];
       return typeof distance === "number" && Number.isFinite(distance) && distance <= maxDistance;
     });
 
-    const items = await Item.find({ _id: { $in: matchingIds }, ...activeItems }, `${PUBLIC_ITEM_FIELDS} textIndexRevision textIndexStatus`).populate(safeUserPopulate());
+    const items = matchingIds.length ? await Item.find({ _id: { $in: matchingIds }, ...activeItems },
+      `${PUBLIC_ITEM_FIELDS} textIndexRevision textIndexStatus`).populate(safeUserPopulate()) : [];
     const itemsById = new Map(items.map((item) => [item._id.toString(), item]));
     const rankedItems = matchingIds
       .map((id) => {
@@ -448,12 +466,15 @@ async function searchItems(req, res) {
     // Bounded lexical fallback complements semantic results without another AI call.
     const candidates = await Item.find(activeItems).sort(newestFirst).limit(200)
       .select("_id title description location stateId state cityId city area category type status imageUrl createdAt").lean();
-    return res.status(200).json({ success: true, items: mergeTextMatches(query, candidates, rankedItems, limit) });
-  } catch (error) {
-    console.error("Semantic item search failed:", error.name);
-    return res.status(500).json({
+    return res.status(200).json({
+      success: true, items: mergeTextMatches(query, candidates, rankedItems, limit),
+      ...(!result && { degraded: true, searchMode: "lexical" }),
+    });
+  } catch {
+    console.error("Text search database lookup failed.");
+    return res.status(503).json({
       success: false,
-      message: "Semantic search is temporarily unavailable.",
+      message: "Text search is temporarily unavailable. Please try again.",
     });
   }
 }
@@ -514,19 +535,14 @@ async function searchItemsByImage(req, res) {
   const selected = parseLocationSelection(req.query);
   if (selected.error) return res.status(400).json({ success: false, message: selected.error });
 
+  const signal = searchSignal(res);
   try {
-    const queryEmbedding = await generateImageEmbedding(req.file.buffer, req.file.mimetype);
+    const queryEmbedding = await generateImageEmbedding(req.file.buffer, req.file.mimetype, signal);
     if (!Array.isArray(queryEmbedding) || queryEmbedding.length !== EMBEDDING_DIMENSION) {
       throw new Error("Image search embedding has an invalid dimension.");
     }
 
-    const collection = await getImageCollection();
-    const result = await collection.query({
-      queryEmbeddings: [queryEmbedding],
-      nResults: limit,
-      include: ["metadatas", "distances"],
-      ...chromaLocationFilter(selected.fields),
-    });
+    const result = await queryVectors(queryEmbedding, getExistingImageCollection, selected.fields, limit, signal);
     const rankedIds = result.ids?.[0] || [];
     const distances = result.distances?.[0] || [];
     const matching = rankedIds
@@ -558,9 +574,10 @@ async function searchItemsByImage(req, res) {
       .filter(Boolean);
 
     return res.status(200).json({ success: true, items: rankedItems });
-  } catch (error) {
-    console.error("Image item search failed:", error.name || "Error");
-    return res.status(500).json({
+  } catch {
+    if (signal.aborted) return;
+    console.warn("Image search unavailable.");
+    return res.status(503).json({
       success: false,
       message: "Image search is temporarily unavailable.",
     });

@@ -99,7 +99,7 @@ mock("../src/config/gemini", {
   generateImageEmbedding: async () => { calls.image++; return embedding; },
 });
 const collection = { async query() { calls.chroma++; return { ids: [[activeId, resolvedId, handoverId]], distances: [[0.1, 0.1, 0.1]] }; } };
-mock("../src/config/chroma", { getExistingTextCollection: async () => collection, getImageCollection: async () => collection });
+mock("../src/config/chroma", { getExistingTextCollection: async () => collection, getExistingImageCollection: async () => collection });
 mock("../src/services/itemCategorizationService", {
   ALLOWED_CATEGORIES: ["Bags"],
   categorizeItem: async () => { calls.categorize++; return { category: "Bags" }; },

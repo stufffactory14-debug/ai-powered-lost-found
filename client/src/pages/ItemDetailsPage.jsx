@@ -25,7 +25,8 @@ function ItemDetailsPage() {
     let active = true;
     api.get(`/items/${id}`)
       .then((response) => {
-        if (active) setItem(response?.data?.item || null);
+        if (!response.data?.item?._id) throw new Error("Missing report.");
+        if (active) setItem(response.data.item);
       })
       .catch((requestError) => {
         if (active) setError(requestError.response?.data?.message || "Unable to load item.");
@@ -35,6 +36,7 @@ function ItemDetailsPage() {
 
   async function submitClaim(event) {
     event.preventDefault();
+    if (submittingClaim || claimSubmitted) return;
     const trimmedAnswer = answer.trim();
     if (!trimmedAnswer) {
       setClaimError("Please enter a verification answer.");
