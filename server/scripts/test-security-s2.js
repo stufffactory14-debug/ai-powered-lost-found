@@ -237,6 +237,21 @@ test("all three upload paths reject corrupt, truncated and mismatched images bef
   assert.equal(providerCalls, 0);
 });
 
+test("image search rejects oversized files and excessive decoded pixels before Gemini", async () => {
+  const tooManyPixels = await sharp({ create: {
+    width: 5001, height: 5000, channels: 3, background: "black",
+  } }).png().toBuffer();
+  assert.ok(tooManyPixels.length < 5 * 1024 * 1024);
+  for (const bytes of [tooManyPixels, Buffer.alloc(5 * 1024 * 1024 + 1)]) {
+    const form = new FormData();
+    form.append("image", new Blob([bytes], { type: "image/png" }), "photo.png");
+    const response = await call("/items/search/image", "POST", form);
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).message, bytes === tooManyPixels ? /megapixels/ : /5 MB/);
+  }
+  assert.equal(providerCalls, 0);
+});
+
 test("Cloudinary downloads are bounded and cleanup refuses unowned or mismatched assets", async (t) => {
   const url = "https://res.cloudinary.com/demo/image/upload/v1/lost-and-found/fixture.png";
   const fetchMock = t.mock.method(global, "fetch", async () =>

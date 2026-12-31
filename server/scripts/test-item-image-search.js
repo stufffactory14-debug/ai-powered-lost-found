@@ -15,13 +15,19 @@ let activeItems = [];
 let findFilter;
 let shouldFailEmbedding = false;
 let shouldFailChroma = false;
+let lastQuery;
+const ids = new Map();
+function idFor(name) {
+  if (!ids.has(name)) ids.set(name, (ids.size + 1).toString(16).padStart(24, "0"));
+  return ids.get(name);
+}
 
 const Item = {
   schema: { path: () => ({ enumValues: ["LOST", "FOUND"] }) },
   find(filter) {
     findFilter = filter;
     return {
-      populate: async () => activeItems.filter((item) => item.status === filter.status),
+      populate: async () => activeItems.filter((item) => item.status === filter.status && filter._id.$in.includes(item._id)),
     };
   },
 };
@@ -72,7 +78,15 @@ require.cache[chromaPath] = {
     getExistingTextCollection: async () => ({}),
     getExistingImageCollection: async () => {
       if (shouldFailChroma) throw new Error("Chroma unavailable");
-      return { query: async () => queryResult };
+      return { query: async (options) => {
+        lastQuery = options;
+        const names = queryResult.ids[0].slice(0, options.nResults);
+        return {
+          ids: [names.map((name) => name === "invalid-id" ? name : idFor(name))],
+          distances: [queryResult.distances[0].slice(0, options.nResults)],
+          metadatas: queryResult.metadatas,
+        };
+      } };
     },
   },
 };
@@ -90,13 +104,12 @@ function responseFor() {
   };
 }
 
-function item(id, userId = "other-user") {
+function item(name, userId = "other-user") {
   return {
-    _id: id,
+    _id: idFor(name),
     userId,
-    title: id,
+    title: name,
     status: "ACTIVE",
-    toObject() { return { _id: id, userId, title: id, status: "ACTIVE" }; },
   };
 }
 
@@ -120,11 +133,11 @@ async function runSearch({ file = { mimetype: "image/png", buffer: Buffer.from("
   activeItems = [item("own", "requester"), item("near"), item("far")];
   response = await runSearch({ query: { limit: "3" } });
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.body.items.map(({ _id }) => _id), ["near"]);
-  assert.deepEqual(findFilter, { _id: { $in: ["own", "near"] }, status: "ACTIVE" });
+  assert.deepEqual(response.body.items.map(({ _id }) => _id), [idFor("near")]);
+  assert.deepEqual(findFilter, { _id: { $in: ["own", "near"].map(idFor) }, status: "ACTIVE" });
   assert.equal(response.body.items[0].distance, 0.2);
   assert.equal(response.body.items[0].email, undefined);
-  activeItems.find((item) => item._id === "near").status = "HANDOVER_PENDING";
+  activeItems.find((item) => item._id === idFor("near")).status = "HANDOVER_PENDING";
   response = await runSearch({ query: { limit: "3" } });
   assert.deepEqual(response.body.items, []);
 
@@ -140,7 +153,7 @@ async function runSearch({ file = { mimetype: "image/png", buffer: Buffer.from("
   response = await runSearch({ query: { limit: "3" } });
   assert.deepEqual(
     response.body.items.map(({ _id }) => _id),
-    ["black-samsung-phone", "black-smartphone"],
+    ["black-samsung-phone", "black-smartphone"].map(idFor),
     "phone matches inside the threshold should rank ahead of the wallet outside it",
   );
 
@@ -152,7 +165,7 @@ async function runSearch({ file = { mimetype: "image/png", buffer: Buffer.from("
   response = await runSearch({ query: { limit: "4" } });
   assert.deepEqual(
     response.body.items.map(({ _id }) => _id),
-    ["phone", "smartphone", "wallet", "wallet-title"],
+    ["phone", "smartphone", "wallet", "wallet-title"].map(idFor),
     "the observed distances should remain included with the default 0.75 threshold",
   );
 
@@ -160,7 +173,7 @@ async function runSearch({ file = { mimetype: "image/png", buffer: Buffer.from("
   response = await runSearch({ query: { limit: "4" } });
   assert.deepEqual(
     response.body.items.map(({ _id }) => _id),
-    ["phone", "smartphone"],
+    ["phone", "smartphone"].map(idFor),
     "a local 0.1 threshold should retain exact matches and exclude 0.68091494",
   );
   if (originalThreshold === undefined) delete process.env.IMAGE_SEARCH_MAX_DISTANCE;
@@ -170,7 +183,44 @@ async function runSearch({ file = { mimetype: "image/png", buffer: Buffer.from("
   queryResult = { ids: [["second", "first"]], distances: [[0.2, 0.4]] };
   activeItems = [item("first"), item("second")];
   response = await runSearch({ query: { limit: "2" } });
-  assert.deepEqual(response.body.items.map(({ _id }) => _id), ["second", "first"]);
+  assert.deepEqual(response.body.items.map(({ _id }) => _id), ["second", "first"].map(idFor));
+
+  // The first five slots are unavailable. An eligible match must still surface at limit 1.
+  activeItems = [
+    item("own", { _id: "requester" }), { ...item("closed"), status: "RESOLVED" },
+    { ...item("pending"), status: "HANDOVER_PENDING" },
+    { ...item("edited"), imageIndexRevision: "new", imageIndexStatus: "SUCCEEDED" },
+    { ...item("failed"), imageIndexStatus: "FAILED" }, item("last"),
+  ];
+  queryResult = {
+    ids: [["own", "closed", "pending", "edited", "failed", "edited", "last"]],
+    distances: [[0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06]],
+    metadatas: [[null, null, null, { revision: "old" }, null, { revision: "new" }, null]],
+  };
+  response = await runSearch({ query: { limit: "1" } });
+  assert.equal(lastQuery.nResults, 6);
+  assert.deepEqual(response.body.items.map(({ distance }) => distance), [0.05]);
+  assert.equal(response.body.items[0]._id, idFor("edited"));
+  assert.doesNotMatch(JSON.stringify(response.body), /imageIndex|verification|email|phone/);
+  response = await runSearch({ query: { limit: "2" } });
+  assert.deepEqual(response.body.items.map(({ distance }) => distance), [0.05, 0.06]);
+
+  activeItems = [item("same"), item("other"), item("boundary"), item("beyond")];
+  queryResult = {
+    ids: [["invalid-id", "beyond", "boundary", "other", "same", "same"]],
+    distances: [[0, 0.750001, 0.75, 0, 0, 0.1]],
+  };
+  response = await runSearch({ query: { limit: "5" } });
+  assert.equal(lastQuery.nResults, 10);
+  assert.deepEqual(response.body.items.map(({ _id }) => _id), ["same", "other", "boundary"].map(idFor));
+  assert.deepEqual(response.body.items.map(({ distance }) => distance), [0, 0, 0.75]);
+  response = await runSearch({ query: { limit: "1" } });
+  assert.deepEqual(response.body.items.map(({ _id }) => _id), [idFor("same")]);
+
+  queryResult = { ids: [["same"]], distances: [[NaN]] };
+  response = await runSearch();
+  assert.equal(response.statusCode, 503);
+  assert.equal(response.body.items, undefined);
 
   queryResult = { ids: [["far"]], distances: [[0.9]] };
   activeItems = [item("far")];

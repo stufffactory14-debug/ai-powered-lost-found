@@ -380,6 +380,12 @@ function currentVectorItem(item, kind, metadata) {
   return data;
 }
 
+// Chroma includes inactive and superseded reports. Leave room for MongoDB
+// eligibility checks in one bounded nearest-neighbor request.
+function candidateWindow(limit) {
+  return Math.min(100, limit + Math.max(limit, 5));
+}
+
 async function queryVectors(embedding, getCollection, fields, limit, signal) {
   signal.throwIfAborted();
   const collection = await getCollection(chromaDeadline(signal));
@@ -434,10 +440,7 @@ async function searchItems(req, res) {
   let result;
   try {
     const embedding = await generateEmbedding(query, signal);
-    // Chroma also contains inactive and superseded reports. Leave room for
-    // MongoDB eligibility checks without a second provider request.
-    const window = Math.min(100, limit + Math.max(limit, 5));
-    result = await queryVectors(embedding, getExistingTextCollection, activeItems, window, signal);
+    result = await queryVectors(embedding, getExistingTextCollection, activeItems, candidateWindow(limit), signal);
   } catch {
     if (signal.aborted) return;
     console.warn("Semantic search unavailable. Using lexical search.");
@@ -537,44 +540,51 @@ async function searchItemsByImage(req, res) {
 
   const selected = parseLocationSelection(req.query);
   if (selected.error) return res.status(400).json({ success: false, message: selected.error });
+  const scope = selected.fields;
+  if (req.query.category?.trim()) scope.category = req.query.category.trim();
 
   const signal = searchSignal(res);
   try {
     const queryEmbedding = await generateImageEmbedding(req.file.buffer, req.file.mimetype, signal);
-    if (!Array.isArray(queryEmbedding) || queryEmbedding.length !== EMBEDDING_DIMENSION) {
+    if (!Array.isArray(queryEmbedding) || queryEmbedding.length !== EMBEDDING_DIMENSION
+      || !queryEmbedding.every(Number.isFinite)) {
       throw new Error("Image search embedding has an invalid dimension.");
     }
 
-    const result = await queryVectors(queryEmbedding, getExistingImageCollection, selected.fields, limit, signal);
+    const window = candidateWindow(limit);
+    const result = await queryVectors(queryEmbedding, getExistingImageCollection, scope, window, signal);
     const rankedIds = result.ids?.[0] || [];
     const distances = result.distances?.[0] || [];
-    const matching = rankedIds
+    const matching = rankedIds.slice(0, window)
       .map((id, index) => ({
-        id: id.toString(),
+        id,
         distance: distances[index],
         metadata: result.metadatas?.[0]?.[index],
       }))
-      .filter(({ distance }) => typeof distance === "number" && Number.isFinite(distance) && distance <= maxDistance);
+      .filter(({ id, distance }) => mongoose.isObjectIdOrHexString(id) && distance >= 0 && distance <= maxDistance)
+      .sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
 
     if (matching.length === 0) {
       return res.status(200).json({ success: true, items: [] });
     }
 
     const items = await Item.find({
-      _id: { $in: matching.map(({ id }) => id) },
+      _id: { $in: [...new Set(matching.map(({ id }) => id))] },
       status: "ACTIVE",
-      ...selected.fields,
+      ...scope,
     }, `${PUBLIC_ITEM_FIELDS} imageIndexRevision imageIndexStatus`).populate(safeUserPopulate());
     const itemsById = new Map(items.map((item) => [item._id.toString(), item]));
     const requesterId = userIdString(req.userId);
-    const rankedItems = matching
-      .map(({ id, distance, metadata }) => {
-        const item = itemsById.get(id);
-        if (!item || userIdString(item.userId) === requesterId) return null;
-        const itemData = currentVectorItem(item, "image", metadata);
-        return itemData && { ...itemData, distance };
-      })
-      .filter(Boolean);
+    const rankedItems = [];
+    for (const { id, distance, metadata } of matching) {
+      const item = itemsById.get(id);
+      if (!item || userIdString(item.userId) === requesterId) continue;
+      const itemData = currentVectorItem(item, "image", metadata);
+      if (!itemData) continue;
+      rankedItems.push({ ...itemData, distance });
+      itemsById.delete(id); // Only deduplicate after the revision check.
+      if (rankedItems.length === limit) break;
+    }
 
     return res.status(200).json({ success: true, items: rankedItems });
   } catch {

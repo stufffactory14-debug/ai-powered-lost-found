@@ -1,0 +1,5 @@
+{
+  "calibration": ["wallet-01", "wallet-02", "phone-01", "phone-02", "bottle-01", "bag-01"],
+  "held-out": ["wallet-03", "wallet-04", "phone-03", "phone-04", "keys-01", "earbuds-01"],
+  "views": ["reference", "angle", "close"]
+}

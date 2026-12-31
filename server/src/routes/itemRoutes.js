@@ -19,7 +19,7 @@ const validate = require("../middleware/validateRequest");
 
 const router = express.Router();
 const location = { stateId: 5, city: 80, cityId: 160 };
-const search = { ...location, limit: (value) => typeof value === "string" && /^[1-9]\d{0,2}$/.test(value) };
+const search = { ...location, category: 80, limit: (value) => typeof value === "string" && /^[1-9]\d{0,2}$/.test(value) };
 const report = { title: 200, description: 5000, category: 80, verificationQuestion: 500, stateId: 5, city: 80, area: 120 };
 const edit = {
   ...report,
@@ -27,7 +27,7 @@ const edit = {
   removeImage: (v) => v === true || v === "true",
 };
 
-router.get("/search", endpointLimit("TEXT_SEARCH", 5, 30), validate({ query: { ...search, q: 2000, category: 80 } }), searchItems);
+router.get("/search", endpointLimit("TEXT_SEARCH", 5, 30), validate({ query: { ...search, q: 2000 } }), searchItems);
 router.post("/search/image", authenticate, endpointLimit("IMAGE_SEARCH", 10, 12, true),
   readUpload, validate({ query: search }), checkImage, searchItemsByImage);
 router.get("/mine", authenticate, validate({ query: { type: 5, status: 16 } }), getMyItems);

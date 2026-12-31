@@ -9,6 +9,7 @@ coverage/
 .DS_Store
 # Local ChromaDB data
 server/chroma-data/
+server/image-evaluation-local/
 server/uploads/
 server/tmp/
 *.pem

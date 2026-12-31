@@ -19,6 +19,8 @@
     "test:item-image-embedding": "node scripts/test-item-image-embedding.js",
     "test:item-image-embedding:real": "node scripts/test-item-image-embedding-real.js",
     "test:item-image-search": "node scripts/test-item-image-search.js",
+    "evaluate:image": "node scripts/evaluate-image-search.js",
+    "test:image-evaluation": "node --test scripts/test-image-evaluation.js",
     "test:item-image-search:real": "node scripts/test-item-image-search-real.js",
     "diagnose:item-image-indexing": "node scripts/diagnose-item-image-indexing.js",
     "diagnose:item-image-search:distances": "node scripts/diagnose-item-image-search-distances-real.js",

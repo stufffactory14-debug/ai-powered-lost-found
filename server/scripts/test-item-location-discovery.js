@@ -246,8 +246,18 @@ test("one bounded text query finds eligible local matches beyond inactive, stale
 test("image matching prefilters city and state, excludes inactive and self-owned records, and keeps global legacy matches", async () => {
   const city = await call(searchItemsByImage, { file: image, query: bangalore });
   assert.deepEqual(lastVectorQuery.where, cityWhere);
-  assert.equal(lastVectorQuery.nResults, 10);
+  assert.equal(lastVectorQuery.nResults, 20);
   assert.deepEqual(ids(city.body), [localBag._id]);
+  const before = providerCalls;
+  const limited = await call(searchItemsByImage, { file: image, query: { ...bangalore, limit: "1" } });
+  assert.equal(providerCalls, before + 1);
+  assert.equal(lastVectorQuery.nResults, 6);
+  assert.deepEqual(ids(limited.body), [localBag._id]);
+  const bags = await call(searchItemsByImage, { file: image, query: { ...bangalore, category: "Bags" } });
+  assert.deepEqual(lastVectorQuery.where, { $and: [...cityWhere.$and, { category: { $eq: "Bags" } }] });
+  assert.deepEqual(ids(bags.body), [localBag._id]);
+  const other = await call(searchItemsByImage, { file: image, query: { ...bangalore, category: "Other" } });
+  assert.deepEqual(ids(other.body), []);
   const state = await call(searchItemsByImage, { file: image, query: { stateId: local.stateId } });
   assert.deepEqual(lastVectorQuery.where, { stateId: { $eq: local.stateId } });
   assert.deepEqual(ids(state.body), [stateBag._id, localBag._id]);
