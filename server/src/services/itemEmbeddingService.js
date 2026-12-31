@@ -2,7 +2,7 @@ const {
   EMBEDDING_DIMENSION,
   generateEmbedding,
 } = require("../config/gemini");
-const { getTextCollection } = require("../config/chroma");
+const { getTextCollection, getExistingTextCollection } = require("../config/chroma");
 const { vectorMetadata } = require("./itemLocationService");
 const { chromaDeadline } = require("./providerDeadline");
 
@@ -10,24 +10,49 @@ function buildItemText({ title, description }) {
   return `Title: ${title}\nDescription: ${description}`.trim();
 }
 
-async function indexItemText(item, checkLease) {
+async function hasCurrentTextVector(itemId, revision) {
+  const collection = await getExistingTextCollection(chromaDeadline());
+  const result = await collection.get({ ids: [itemId], include: ["embeddings", "metadatas"] });
+  if (!Array.isArray(result.ids)) throw new Error("Invalid text lookup.");
+  if (!result.ids.length) return false;
+  const vector = result.embeddings[0];
+  if (result.ids[0] !== itemId || vector?.length !== EMBEDDING_DIMENSION || !vector.every(Number.isFinite)
+    || (result.metadatas[0]?.revision ?? null) !== (revision ?? null)) {
+    throw new Error("Existing text vector requires review.");
+  }
+  return true;
+}
+
+async function indexItemText(item, checkLease, missingOnly = false) {
   const document = buildItemText(item);
+  const itemId = item._id.toString();
+  if (missingOnly) {
+    // Recheck under the lease before spending Gemini quota.
+    if (await hasCurrentTextVector(itemId, item.textIndexRevision)) return;
+    await checkLease();
+  }
   const embedding = await generateEmbedding(document);
 
   if (!Array.isArray(embedding) || embedding.length !== EMBEDDING_DIMENSION) {
     throw new Error(`Item embedding must contain exactly ${EMBEDDING_DIMENSION} values.`);
   }
 
-  const collection = await getTextCollection(chromaDeadline());
-  const itemId = item._id.toString();
+  const collection = await (missingOnly ? getExistingTextCollection : getTextCollection)(chromaDeadline());
 
   await checkLease?.();
-  await collection.upsert({
+  const record = {
     ids: [itemId],
     embeddings: [embedding],
     documents: [document],
     metadatas: [vectorMetadata(item, "text")],
-  });
+  };
+  // Chroma add is insert-only. Normal report edits still require upsert.
+  if (missingOnly) {
+    await collection.add(record);
+    if (!await hasCurrentTextVector(itemId, item.textIndexRevision)) throw new Error("Unconfirmed insertion.");
+  } else {
+    await collection.upsert(record);
+  }
 
   return { itemId, collection: process.env.CHROMA_TEXT_COLLECTION };
 }

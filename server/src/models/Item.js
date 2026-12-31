@@ -63,7 +63,7 @@ const itemSchema = new mongoose.Schema(
     },
     indexLeaseUntil: { type: Date, select: false },
     textIndexRevision: Number,
-    textIndexOperation: { type: String, enum: ["EMBED", "METADATA"] },
+    textIndexOperation: { type: String, enum: ["EMBED", "METADATA", "INSERT_MISSING"] },
     textIndexStatus: {
       type: String,
       enum: ["PENDING", "SUCCEEDED", "FAILED"],

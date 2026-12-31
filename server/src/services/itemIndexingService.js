@@ -63,6 +63,7 @@ function planEditIndexes(item, changes) {
 }
 
 async function syncVector(item, kind, operation, checkLease) {
+  if (operation === "INSERT_MISSING") return indexItemText(item, checkLease, true);
   if (operation === "EMBED") {
     return kind === "text" ? indexItemText(item, checkLease) : indexItemImage(item, checkLease);
   }
@@ -91,7 +92,10 @@ function noActiveIndexLease() {
 async function runIndex(item, kind, { repairMissing = false } = {}) {
   const prefix = `${kind}Index`;
   const status = item[`${prefix}Status`];
-  const operation = repairMissing ? "EMBED" : item[`${prefix}Operation`] || "EMBED";
+  // Persist insert-only intent through an interrupted write or a lost Chroma
+  // acknowledgement so retry:item-indexing can finish without overwriting.
+  const repairOperation = kind === "text" ? "INSERT_MISSING" : "EMBED";
+  const operation = repairMissing ? repairOperation : item[`${prefix}Operation`] || "EMBED";
   const previous = item[`${prefix}Attempts`] || 0;
   const revision = item[`${prefix}Revision`] ?? null;
   if (kind === "image" && !item.imageUrl && operation !== "DELETE") {
@@ -124,6 +128,7 @@ async function runIndex(item, kind, { repairMissing = false } = {}) {
   };
   const locked = await Item.updateOne({
     ...snapshot,
+    ...(operation === "INSERT_MISSING" && { textIndexStatus: status ?? null }),
     [`${prefix}Attempts`]: previous || { $in: [0, null] },
     ...noActiveIndexLease(),
   }, { $set: { ...start, indexLeaseUntil } });
@@ -154,7 +159,7 @@ async function runIndex(item, kind, { repairMissing = false } = {}) {
   }
   finish[`${prefix}Status`] = result.status;
   const saved = await Item.updateOne(
-    { ...indexKey, indexLeaseUntil },
+    { ...(operation === "INSERT_MISSING" ? snapshot : indexKey), indexLeaseUntil },
     { $set: finish, $unset: { indexLeaseUntil: 1 } },
   );
   if (!saved.matchedCount) return { status: "PENDING", skipped: true };
@@ -178,10 +183,13 @@ async function indexItem(item, options = {}) {
 }
 
 async function retryItemIndexing(item) {
-  return indexItem(item);
+  // A recorded text repair must not start an unrelated legacy image job
+  // (or vice versa) simply because the other status is absent.
+  const kinds = ["text", "image"].filter((kind) => ["PENDING", "FAILED"].includes(item[`${kind}IndexStatus`]));
+  return indexItem(item, { kinds });
 }
 
-const indexExistingItem = retryItemIndexing;
+const indexExistingItem = indexItem;
 
 module.exports = {
   DEFAULT_MAX_RETRIES,
