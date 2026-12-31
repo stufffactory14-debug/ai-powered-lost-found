@@ -434,7 +434,10 @@ async function searchItems(req, res) {
   let result;
   try {
     const embedding = await generateEmbedding(query, signal);
-    result = await queryVectors(embedding, getExistingTextCollection, activeItems, limit, signal);
+    // Chroma also contains inactive and superseded reports. Leave room for
+    // MongoDB eligibility checks without a second provider request.
+    const window = Math.min(100, limit + Math.max(limit, 5));
+    result = await queryVectors(embedding, getExistingTextCollection, activeItems, window, signal);
   } catch {
     if (signal.aborted) return;
     console.warn("Semantic search unavailable. Using lexical search.");

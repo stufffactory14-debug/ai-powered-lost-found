@@ -86,7 +86,11 @@ function collection() {
       if (outage === "chroma") throw new Error("private fixture");
       lastVectorQuery = options;
       const nearest = vectorMatches.filter(([item]) => !options.where || matches(item, options.where)).slice(0, options.nResults);
-      return { ids: [nearest.map(([item]) => item._id)], distances: [nearest.map(([, distance]) => distance)] };
+      return {
+        ids: [nearest.map(([item]) => item._id)],
+        distances: [nearest.map(([, distance]) => distance)],
+        metadatas: [nearest.map(([, , metadata]) => metadata)],
+      };
     },
     async upsert(payload) { textUpsert = payload; },
   };
@@ -207,9 +211,42 @@ test("semantic matching prefilters before ranking and fuzzy candidates respect t
   assert.ok(ids(global.body).includes(legacy._id));
 });
 
+test("one bounded text query finds eligible local matches beyond inactive, stale and failed vectors", async () => {
+  const extra = [
+    record(20, { ...local, category: "Bags", status: "RESOLVED" }),
+    record(21, { ...local, category: "Bags", status: "HANDOVER_PENDING" }),
+    record(22, { ...local, category: "Bags", textIndexRevision: "new", textIndexStatus: "SUCCEEDED" }),
+    record(23, { ...local, category: "Bags", textIndexStatus: "FAILED" }),
+    record(24, { ...local, category: "Bags", textIndexRevision: "current", textIndexStatus: "SUCCEEDED",
+      verificationAnswer: "private", verificationQuestion: "private", email: "private", phone: "private" }),
+  ];
+  data.push(...extra);
+  vectorMatches.unshift(...extra.map((entry, i) => [entry, 0.01 * (i + 1), { revision: i === 4 ? "current" : "old" }]));
+  try {
+    const before = providerCalls;
+    const query = { ...bangalore, category: "Bags", q: "something for carrying papers", limit: "1" };
+    const result = await call(searchItems, { query });
+    assert.equal(providerCalls, before + 1);
+    assert.equal(lastVectorQuery.nResults, 6);
+    assert.deepEqual(lastVectorQuery.where, { $and: [...cityWhere.$and, { category: { $eq: "Bags" } }] });
+    assert.deepEqual(ids(result.body), [extra[4]._id]);
+    assert.equal(result.body.items[0].distance, 0.05);
+    assert.doesNotMatch(JSON.stringify(result.body), /private|textIndex|verification|email|phone/);
+    const two = await call(searchItems, { query: { ...query, limit: "2" } });
+    assert.deepEqual(ids(two.body), [extra[4]._id, localBag._id]);
+    const five = await call(searchItems, { query: { ...query, limit: "5" } });
+    assert.equal(lastVectorQuery.nResults, 10);
+    assert.deepEqual(ids(five.body), [extra[4]._id, localBag._id]);
+  } finally {
+    data.splice(-extra.length);
+    vectorMatches.splice(0, extra.length);
+  }
+});
+
 test("image matching prefilters city and state, excludes inactive and self-owned records, and keeps global legacy matches", async () => {
   const city = await call(searchItemsByImage, { file: image, query: bangalore });
   assert.deepEqual(lastVectorQuery.where, cityWhere);
+  assert.equal(lastVectorQuery.nResults, 10);
   assert.deepEqual(ids(city.body), [localBag._id]);
   const state = await call(searchItemsByImage, { file: image, query: { stateId: local.stateId } });
   assert.deepEqual(lastVectorQuery.where, { stateId: { $eq: local.stateId } });
@@ -228,12 +265,15 @@ test("Gemini and Chroma outages retain scoped, public typo matches without dista
       assert.equal(result.body.degraded, true);
       assert.equal(result.body.searchMode, "lexical");
       assert.deepEqual(ids(result.body), [localBag._id]);
-      for (const field of ["distance", "userId", "verificationQuestion", "email", "phone"]) {
+      for (const field of ["distance", "userId", "verificationQuestion", "verificationAnswer", "email", "phone"]) {
         assert.equal(result.body.items[0][field], undefined);
       }
       const empty = await call(searchItems, { query: { ...query, q: "zzzx" } });
       assert.equal(empty.body.degraded, true);
       assert.deepEqual(empty.body.items, []);
+      const substitution = await call(searchItems, { query: { ...bangalore, q: "battle" } });
+      assert.equal(substitution.body.degraded, true);
+      assert.deepEqual(substitution.body.items, []);
     }
     outage = "database";
     const failed = await call(searchItems, { query });
