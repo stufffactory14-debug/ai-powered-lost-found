@@ -1,5 +1,6 @@
+const { allowGemini, confirmed, eligibleText } = require("../config/aiPolicy");
 const mongoose = require("mongoose");
-const { chromaDeadline, searchSignal } = require("../services/providerDeadline");
+const { vectorDeadline, searchSignal } = require("../services/providerDeadline");
 const { mergeTextMatches } = require("../services/itemTextMatchingService");
 const { locationCatalog, parseLocationSelection, parseReportLocation, chromaLocationFilter } = require("../services/itemLocationService");
 const { newestFirst, parseItemPage, encodeItemCursor } = require("../services/itemPagination");
@@ -19,7 +20,7 @@ const {
   generateEmbedding,
   generateImageEmbedding,
 } = require("../config/gemini");
-const { getExistingTextCollection, getExistingImageCollection } = require("../config/chroma");
+const { getExistingTextCollection, getExistingImageCollection } = require("../config/vectorStore");
 
 const ITEM_TYPES = ["LOST", "FOUND"];
 const ITEM_STATUSES = ["ACTIVE", "RESOLVED"];
@@ -79,13 +80,15 @@ async function createItem(req, res) {
   try {
     let itemCategory = submittedCategory;
 
-    try {
-      const categorized = await categorizeItem({ title, description });
-      if (categorized && ALLOWED_CATEGORIES.includes(categorized.category)) {
-        itemCategory = categorized.category;
+    const approved = confirmed(body.aiConfirmed) && eligibleText(title, description) && category.trim() !== "Documents";
+    const useAI = allowGemini() && approved;
+    if (useAI) {
+      try {
+        const categorized = await categorizeItem({ title, description });
+        if (ALLOWED_CATEGORIES.includes(categorized?.category)) itemCategory = categorized.category;
+      } catch {
+        // Keep the validated category when Gemini is unavailable.
       }
-    } catch {
-      // A valid user category remains the safe fallback when Gemini is unavailable.
     }
 
     if (req.file) {
@@ -100,6 +103,7 @@ async function createItem(req, res) {
     }
 
     const imageUrl = upload?.imageUrl;
+    const indexEligible = useAI && itemCategory !== "Documents";
     item = await Item.create({
       title,
       description,
@@ -110,8 +114,10 @@ async function createItem(req, res) {
       imageUrl,
       imagePublicId: upload?.imagePublicId,
       userId: req.userId,
-      textIndexStatus: "PENDING",
-      imageIndexStatus: imageUrl ? "PENDING" : "NOT_APPLICABLE",
+      textAIConfirmed: indexEligible,
+      imageAIConfirmed: Boolean(imageUrl && indexEligible),
+      textIndexStatus: indexEligible ? "PENDING" : "SKIPPED",
+      imageIndexStatus: !imageUrl ? "NOT_APPLICABLE" : indexEligible ? "PENDING" : "SKIPPED",
     });
 
     let indexing;
@@ -129,6 +135,8 @@ async function createItem(req, res) {
 
     const itemData = typeof item.toObject === "function" ? item.toObject() : { ...item };
     delete itemData.imagePublicId;
+    delete itemData.textAIConfirmed;
+    delete itemData.imageAIConfirmed;
     delete itemData.textIndexLastErrorCode;
     delete itemData.imageIndexLastErrorCode;
 
@@ -136,7 +144,8 @@ async function createItem(req, res) {
       success: true,
       item: itemData,
       indexing,
-      message: indexing.text.status === "SUCCEEDED" && ["SUCCEEDED", "NOT_APPLICABLE"].includes(indexing.image.status)
+      message: ["SUCCEEDED", "SKIPPED"].includes(indexing.text.status)
+        && ["SUCCEEDED", "NOT_APPLICABLE", "SKIPPED"].includes(indexing.image.status)
         ? "Item created successfully."
         : "Item created successfully, but indexing requires recovery.",
     });
@@ -380,7 +389,7 @@ function currentVectorItem(item, kind, metadata) {
   return data;
 }
 
-// Chroma includes inactive and superseded reports. Leave room for MongoDB
+// Vector collections include inactive and superseded reports. Leave room for MongoDB
 // eligibility checks in one bounded nearest-neighbor request.
 function candidateWindow(limit) {
   return Math.min(100, limit + Math.max(limit, 5));
@@ -388,7 +397,7 @@ function candidateWindow(limit) {
 
 async function queryVectors(embedding, getCollection, fields, limit, signal) {
   signal.throwIfAborted();
-  const collection = await getCollection(chromaDeadline(signal));
+  const collection = await getCollection(vectorDeadline(signal));
   const result = await collection.query({
     queryEmbeddings: [embedding],
     nResults: limit,
@@ -438,12 +447,16 @@ async function searchItems(req, res) {
 
   const signal = searchSignal(res);
   let result;
-  try {
-    const embedding = await generateEmbedding(query, signal);
-    result = await queryVectors(embedding, getExistingTextCollection, activeItems, candidateWindow(limit), signal);
-  } catch {
-    if (signal.aborted) return;
-    console.warn("Semantic search unavailable. Using lexical search.");
+  const useAI = allowGemini() && confirmed(req.query.aiConfirmed) && eligibleText(query)
+    && req.query.category?.trim() !== "Documents";
+  if (useAI) {
+    try {
+      const embedding = await generateEmbedding(query, signal);
+      result = await queryVectors(embedding, getExistingTextCollection, activeItems, candidateWindow(limit), signal);
+    } catch {
+      if (signal.aborted) return;
+      console.warn("Semantic search unavailable. Using lexical search.");
+    }
   }
 
   try {
@@ -474,7 +487,7 @@ async function searchItems(req, res) {
       .select("_id title description location stateId state cityId city area category type status imageUrl createdAt").lean();
     return res.status(200).json({
       success: true, items: mergeTextMatches(query, candidates, rankedItems, limit),
-      ...(!result && { degraded: true, searchMode: "lexical" }),
+      ...(!result && { degraded: useAI, searchMode: "lexical" }),
     });
   } catch {
     console.error("Text search database lookup failed.");
@@ -540,6 +553,16 @@ async function searchItemsByImage(req, res) {
 
   const selected = parseLocationSelection(req.query);
   if (selected.error) return res.status(400).json({ success: false, message: selected.error });
+  if (!allowGemini()) {
+    return res.status(503).json({
+      success: false, message: "Photo matching is disabled. Search by description or browse report photos.",
+    });
+  }
+  if (!confirmed(req.body?.aiConfirmed) || req.query.category?.trim() === "Documents") {
+    return res.status(400).json({
+      success: false, message: "Use an object-only photo without personal details, or search by description.",
+    });
+  }
   const scope = selected.fields;
   if (req.query.category?.trim()) scope.category = req.query.category.trim();
 

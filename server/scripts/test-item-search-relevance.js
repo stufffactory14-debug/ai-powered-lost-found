@@ -1,3 +1,6 @@
+// This suite exercises Chroma through mocked collections.
+process.env.VECTOR_STORE_PROVIDER = "chroma";
+
 const assert = require("node:assert/strict");
 
 process.env.SEMANTIC_SEARCH_MAX_DISTANCE = "0.75";

@@ -1,3 +1,5 @@
+const { vectorProvider } = require("./vectorStore");
+
 function invalid(name) {
   // Only the configuration key is safe to include in startup diagnostics.
   throw Object.assign(new Error("Invalid configuration"), { configKey: name });
@@ -29,22 +31,25 @@ function allowedOrigins(env = process.env) {
 }
 
 function validateEnvironment(env = process.env) {
+  const chroma = vectorProvider(env) === "chroma";
+  if (env.RENDER === "true" && env.NODE_ENV !== "production") invalid("NODE_ENV");
   if (env.NODE_ENV && !["development", "test", "production"].includes(env.NODE_ENV)) invalid("NODE_ENV");
+  if (env.AI_ENABLED !== undefined && !["true", "false"].includes(env.AI_ENABLED)) invalid("AI_ENABLED");
   getJwtConfiguration(env);
   allowedOrigins(env);
   if (!/^mongodb(?:\+srv)?:\/\/[^\s<>]+$/i.test(env.MONGODB_URI || "")) invalid("MONGODB_URI");
   if (env.PORT !== undefined && (!/^\d{1,5}$/.test(env.PORT) || Number(env.PORT) < 1 || Number(env.PORT) > 65535)) invalid("PORT");
-  if (env.CHROMA_URL) {
+  if (chroma && env.CHROMA_URL) {
     if (!URL.canParse(env.CHROMA_URL)) invalid("CHROMA_URL");
     const url = new URL(env.CHROMA_URL);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
       || url.pathname !== "/" || url.search || url.hash) invalid("CHROMA_URL");
   }
-  for (const key of ["GEMINI_TIMEOUT_MS", "CHROMA_TIMEOUT_MS"]) {
+  for (const key of ["GEMINI_TIMEOUT_MS", chroma ? "CHROMA_TIMEOUT_MS" : "ATLAS_VECTOR_TIMEOUT_MS"]) {
     if (env[key] !== undefined && (!/^\d+$/.test(env[key]) || Number(env[key]) < 500 || Number(env[key]) > 30000)) invalid(key);
   }
   if (env.NODE_ENV === "production") {
-    for (const key of ["GEMINI_API_KEY", "CHROMA_URL", "CHROMA_TEXT_COLLECTION",
+    for (const key of [...(chroma ? ["CHROMA_URL", "CHROMA_TEXT_COLLECTION"] : []),
       "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"]) {
       if (!env[key]?.trim() || /^your-|^replace-with-/i.test(env[key])) invalid(key);
     }

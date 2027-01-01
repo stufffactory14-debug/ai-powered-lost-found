@@ -1,7 +1,7 @@
 const Item = require("../models/Item");
 const { EMBEDDING_DIMENSION } = require("../config/gemini");
-const { getExistingTextCollection, getExistingImageCollection } = require("../config/chroma");
-const { chromaDeadline } = require("./providerDeadline");
+const { getExistingTextCollection, getExistingImageCollection } = require("../config/vectorStore");
+const { vectorDeadline } = require("./providerDeadline");
 const { runTextIndex, getMaxRetries } = require("./itemIndexingService");
 
 const PAGE_SIZE = 50;
@@ -13,13 +13,13 @@ async function inspectCollection(kind, expected, getCollection) {
     expected, valid: 0, missing: expected, staleRevisions: 0, invalidDimensions: 0,
     nonFinite: 0, blockedByStatus: 0, orphaned: 0, inactive: 0, withoutPhoto: 0,
   };
-  const total = await (await getCollection(chromaDeadline())).count();
+  const total = await (await getCollection(vectorDeadline())).count();
   if (!Number.isSafeInteger(total) || total < 0) throw new Error("Invalid vector count.");
 
-  // Scan Chroma in pages so stray IDs are visible too. No documents or user
+  // Scan vectors in pages so stray IDs are visible too. No documents or user
   // fields are requested. Inactive reports still own their historical vectors.
   for (let offset = 0; offset < total;) {
-    const collection = await getCollection(chromaDeadline());
+    const collection = await getCollection(vectorDeadline());
     const { ids, embeddings, metadatas } = await collection.get({
       limit: PAGE_SIZE, offset, include: ["embeddings", "metadatas"],
     });
@@ -78,12 +78,12 @@ async function reconcileText({ execute = false, batchSize = DEFAULT_BATCH_SIZE, 
   let after;
   while (true) {
     const reports = await Item.find({ ...filter, ...(after && { _id: { $gt: after } }) },
-      execute ? fields + " title description type category location stateId cityId" : fields)
+      execute ? fields + " +textAIConfirmed title description type category location stateId cityId" : fields)
       .sort({ _id: 1 }).limit(PAGE_SIZE).lean();
     if (!reports.length) break;
     after = reports.at(-1)._id;
     const ids = reports.map((item) => String(item._id));
-    const collection = await getExistingTextCollection(chromaDeadline());
+    const collection = await getExistingTextCollection(vectorDeadline());
     const found = await collection.get({ ids, include: [] });
     if (!Array.isArray(found.ids) || found.ids.some((id) => !ids.includes(id))) {
       throw new Error("Invalid vector lookup.");

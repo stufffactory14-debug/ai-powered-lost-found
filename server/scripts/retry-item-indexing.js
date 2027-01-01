@@ -22,7 +22,7 @@ async function retryFailedItemIndexing() {
         { status: "ACTIVE", ...eligible("image") },
         { imageIndexOperation: "DELETE", ...eligible("image") },
       ] }],
-    }).sort({ updatedAt: 1, _id: 1 }).limit(50).lean();
+    }).select("+textAIConfirmed +imageAIConfirmed").sort({ updatedAt: 1, _id: 1 }).limit(50).lean();
 
     for (const item of items) {
       try {

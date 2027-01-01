@@ -1,3 +1,6 @@
+// This suite exercises Chroma through mocked collections.
+process.env.VECTOR_STORE_PROVIDER = "chroma";
+
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
@@ -34,9 +37,9 @@ function waitingFetch(t) {
 
 test("deadlines are validated at startup", () => {
   const env = { MONGODB_URI: "mongodb://fixture.invalid/test", JWT_SECRET: randomUUID(), JWT_EXPIRES_IN: "1h" };
-  for (const key of ["CHROMA_TIMEOUT_MS", "GEMINI_TIMEOUT_MS"]) {
+  for (const key of ["CHROMA_TIMEOUT_MS", "ATLAS_VECTOR_TIMEOUT_MS", "GEMINI_TIMEOUT_MS"]) {
     for (const value of ["0", "500ms", "30001"]) {
-      assert.throws(() => validateEnvironment({ ...env, [key]: value }), (error) => error.configKey === key);
+      assert.throws(() => validateEnvironment({ ...env, VECTOR_STORE_PROVIDER: key === "CHROMA_TIMEOUT_MS" ? "chroma" : "atlas", [key]: value }), (error) => error.configKey === key);
     }
   }
 });
@@ -53,9 +56,26 @@ test("Gemini deadline aborts the actual SDK fetch and does not retry", async (t)
   }
 });
 
+test("Gemini receives re-encoded photo pixels without embedded metadata", async (t) => {
+  const sharp = require("sharp");
+  const photo = await sharp(require("./fixture-image")).withExif({ IFD0: { Artist: "fixture" } }).jpeg().toBuffer();
+  assert.ok((await sharp(photo).metadata()).exif);
+  let transmitted;
+  t.mock.method(global, "fetch", async (request, options) => {
+    const payload = options?.body ? JSON.parse(options.body) : await request.json();
+    transmitted = payload.requests[0].content.parts[0].inlineData.data;
+    return response(200);
+  });
+  await generateImageEmbedding(photo, "image/jpeg");
+  const metadata = await sharp(Buffer.from(transmitted, "base64")).metadata();
+  assert.equal(metadata.format, "jpeg");
+  assert.equal(metadata.exif, undefined);
+  assert.equal(metadata.xmp, undefined);
+});
+
 test("client cancellation propagates through the image SDK", async (t) => {
   const aborted = waitingFetch(t);
-  await assert.rejects(generateImageEmbedding(Buffer.from("fixture"), "image/png", AbortSignal.timeout(150)));
+  await assert.rejects(generateImageEmbedding(require("./fixture-image"), "image/png", AbortSignal.timeout(150)));
   assert.equal(aborted(), true);
   assert.equal(global.fetch.mock.callCount(), 1);
 });
@@ -72,7 +92,7 @@ test("temporary failures retry once, including a successful recovery", async (t)
   t.mock.method(global, "fetch", async () => response(statuses.shift()));
   const values = await generateEmbedding("fixture");
   assert.equal(values.length, 3072);
-  await assert.rejects(generateImageEmbedding(Buffer.from("fixture"), "image/png"), { status: 503 });
+  await assert.rejects(generateImageEmbedding(require("./fixture-image"), "image/png"), { status: 503 });
   assert.equal(global.fetch.mock.callCount(), 4);
 });
 
@@ -94,7 +114,7 @@ test("429 is not retried, a shared model cools down, diagnostics omit provider d
   const log = t.mock.method(console, "warn", () => {});
   t.mock.method(global, "fetch", async () => response(429));
   await assert.rejects(generateEmbedding("fixture"), { status: 429 });
-  await assert.rejects(generateImageEmbedding(Buffer.from("fixture"), "image/png"), { status: 429 });
+  await assert.rejects(generateImageEmbedding(require("./fixture-image"), "image/png"), { status: 429 });
   assert.equal(global.fetch.mock.callCount(), 1);
   assert.deepEqual(log.mock.calls.map((call) => call.arguments), [["Gemini request failed.", "QUOTA"]]);
 });

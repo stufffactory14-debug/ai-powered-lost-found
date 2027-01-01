@@ -2,9 +2,9 @@ const {
   EMBEDDING_DIMENSION,
   generateImageEmbedding,
 } = require("../config/gemini");
-const { getImageCollection } = require("../config/chroma");
+const { getImageCollection } = require("../config/vectorStore");
 const { vectorMetadata } = require("./itemLocationService");
-const { chromaDeadline } = require("./providerDeadline");
+const { vectorDeadline } = require("./providerDeadline");
 
 const { ALLOWED_IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, validImage } = require("./imageValidation");
 
@@ -69,7 +69,7 @@ async function indexItemImage(item, checkLease) {
     throw new Error(`Item image embedding must contain exactly ${EMBEDDING_DIMENSION} values.`);
   }
 
-  const collection = await getImageCollection(chromaDeadline());
+  const collection = await getImageCollection(vectorDeadline());
   const itemId = item._id.toString();
 
   await checkLease?.();
@@ -79,7 +79,7 @@ async function indexItemImage(item, checkLease) {
     metadatas: [vectorMetadata(item, "image")],
   });
 
-  return { itemId, collection: process.env.CHROMA_IMAGE_COLLECTION || "lost_found_image_embeddings" };
+  return { itemId, collection: collection.name || process.env.CHROMA_IMAGE_COLLECTION || "lost_found_image_embeddings" };
 }
 
 module.exports = {

@@ -2,9 +2,9 @@ require("dotenv").config();
 
 const mongoose = require("mongoose");
 const Item = require("../src/models/Item");
-const { getImageCollection } = require("../src/config/chroma");
+const { getImageCollection } = require("../src/config/vectorStore");
 const { runImageIndex } = require("../src/services/itemIndexingService");
-const { chromaDeadline } = require("../src/services/providerDeadline");
+const { vectorDeadline } = require("../src/services/providerDeadline");
 
 async function runBackfill() {
   if (!process.env.MONGODB_URI) throw new Error("MONGODB_URI is missing.");
@@ -16,11 +16,11 @@ async function runBackfill() {
       status: "ACTIVE",
       imageUrl: { $exists: true, $type: "string", $ne: "" },
     })
-      .select("_id imageUrl type category stateId cityId editRevision imageIndexRevision imageIndexStatus imageIndexAttempts")
+      .select("+imageAIConfirmed _id imageUrl type category stateId cityId editRevision imageIndexRevision imageIndexStatus imageIndexAttempts")
       .sort({ createdAt: 1 })
       .lean();
 
-    const collection = await getImageCollection(chromaDeadline());
+    const collection = await getImageCollection(vectorDeadline());
     const itemIds = items.map((item) => item._id.toString());
     const stored = itemIds.length > 0
       ? await collection.get({ ids: itemIds, include: ["metadatas"] })

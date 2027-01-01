@@ -62,11 +62,14 @@ const itemSchema = new mongoose.Schema(
       trim: true,
     },
     indexLeaseUntil: { type: Date, select: false },
+    // Each confirmation applies only to the corresponding text or photo version.
+    textAIConfirmed: { type: Boolean, select: false },
+    imageAIConfirmed: { type: Boolean, select: false },
     textIndexRevision: Number,
     textIndexOperation: { type: String, enum: ["EMBED", "METADATA", "INSERT_MISSING"] },
     textIndexStatus: {
       type: String,
-      enum: ["PENDING", "SUCCEEDED", "FAILED"],
+      enum: ["PENDING", "SUCCEEDED", "FAILED", "SKIPPED"],
       default: "PENDING",
     },
     textIndexAttempts: {
@@ -88,7 +91,7 @@ const itemSchema = new mongoose.Schema(
     imageIndexOperation: { type: String, enum: ["EMBED", "METADATA", "DELETE"] },
     imageIndexStatus: {
       type: String,
-      enum: ["NOT_APPLICABLE", "PENDING", "SUCCEEDED", "FAILED"],
+      enum: ["NOT_APPLICABLE", "PENDING", "SUCCEEDED", "FAILED", "SKIPPED"],
       default: "NOT_APPLICABLE",
     },
     imageIndexAttempts: {

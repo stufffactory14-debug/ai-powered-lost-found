@@ -103,7 +103,7 @@ export default function DashboardPage() {
         <section className="dashboard-ai flex flex-col justify-between gap-3 rounded-xl p-4 sm:p-5">
           <div className="flex items-start gap-3">
             <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-blue-300/20 bg-blue-400/15 text-blue-200"><Icon name="scan" size={19} /></span>
-            <div><h2 className="text-base font-bold tracking-tight">AI Search</h2><p className="mt-0.5 text-xs leading-5 text-slate-300 sm:text-sm">Find possible matches from a description or a photo.</p></div>
+            <div><h2 className="text-base font-bold tracking-tight">AI Search</h2><p className="mt-0.5 text-xs leading-5 text-slate-300 sm:text-sm">Find reports by description or compare photos.</p></div>
           </div>
           <div className="flex flex-wrap gap-2">
             <Link className="btn-primary" to="/search"><Icon name="search" size={16} /> By description</Link>

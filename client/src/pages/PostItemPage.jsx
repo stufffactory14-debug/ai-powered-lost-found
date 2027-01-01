@@ -30,6 +30,7 @@ function PostItemPage({ report, onCancel, onSaved }) {
   const legacyLocation = report && !report.stateId;
   const [keepLocation, setKeepLocation] = useState(Boolean(legacyLocation));
   const [removeImage, setRemoveImage] = useState(false);
+  const [aiConfirmed, setAIConfirmed] = useState(false);
   const [image, setImage] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [error, setError] = useState("");
@@ -43,10 +44,12 @@ function PostItemPage({ report, onCancel, onSaved }) {
   }, [previewUrl]);
 
   function updateField(event) {
+    if (["title", "description", "category"].includes(event.target.name)) setAIConfirmed(false);
     setForm((currentForm) => ({ ...currentForm, [event.target.name]: event.target.value }));
   }
 
   function handleImageChange(event) {
+    setAIConfirmed(false);
     const selected = event.target.files?.[0] || null;
     setError("");
     setRemoveImage(false);
@@ -108,6 +111,7 @@ function PostItemPage({ report, onCancel, onSaved }) {
       formData.append("image", image);
     }
 
+    formData.append("aiConfirmed", String(aiConfirmed));
     setIsLoading(true);
 
     try {
@@ -119,6 +123,7 @@ function PostItemPage({ report, onCancel, onSaved }) {
       }
       const response = await api.post("/items", formData, { timeout: 180000 });
       if (!response.data?.success || !response.data.item?._id) throw new Error("Unconfirmed report.");
+      setAIConfirmed(false);
       setForm({ ...initialForm, type: requestedType === "FOUND" ? "FOUND" : "LOST" });
       setImage(null);
       setPreviewUrl("");
@@ -189,7 +194,11 @@ function PostItemPage({ report, onCancel, onSaved }) {
                 <input className="field mt-1" id="item-area" maxLength={120} name="area" onChange={updateField} placeholder="e.g. Main library entrance" required value={form.area} />
               </>
             )}
-          </fieldset>
+            <label className="mt-5 flex items-start gap-2 text-sm text-slate-600">
+            <input type="checkbox" className="mt-1" checked={aiConfirmed} onChange={(event) => setAIConfirmed(event.target.checked)} />
+            Use Gemini for matching and automatic categorization on creation. I confirm the title, description and any new photo contain only item details, with no people, IDs or private information. Optional.
+          </label>
+        </fieldset>
 
           {(!report || report.type === "FOUND") && (
             <>

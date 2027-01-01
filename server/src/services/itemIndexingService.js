@@ -1,9 +1,10 @@
+const { allowGemini, confirmed, eligibleText, canEmbed } = require("../config/aiPolicy");
 const Item = require("../models/Item");
 const { indexItemText } = require("./itemEmbeddingService");
 const { indexItemImage } = require("./itemImageEmbeddingService");
-const { getExistingTextCollection, getImageCollection } = require("../config/chroma");
+const { getExistingTextCollection, getImageCollection } = require("../config/vectorStore");
 const { vectorMetadata } = require("./itemLocationService");
-const { chromaDeadline } = require("./providerDeadline");
+const { vectorDeadline } = require("./providerDeadline");
 
 const DEFAULT_MAX_RETRIES = 3;
 const MAX_ALLOWED_RETRIES = 10;
@@ -33,7 +34,10 @@ function failureCode(error, operation) {
 }
 
 // Store the work in the same MongoDB write as the edit, before contacting providers.
-function planEditIndexes(item, changes) {
+function planEditIndexes(item, changes, aiConfirmed) {
+  const next = { ...item, ...changes };
+  const approved = allowGemini() && confirmed(aiConfirmed) && next.category !== "Documents"
+    && eligibleText(next.title, next.description);
   const revision = (item.editRevision || 0) + 1;
   const metadataChanged = ["category", "location", "stateId", "cityId"].some((key) => key in changes);
   const operations = {};
@@ -53,7 +57,10 @@ function planEditIndexes(item, changes) {
     updates[`${prefix}Revision`] = revision;
     updates[`${prefix}Operation`] = operation;
     updates[`${prefix}Attempts`] = 0;
-    updates[`${prefix}Status`] = "PENDING";
+    if (operation === "EMBED") updates[kind + "AIConfirmed"] = approved;
+    if (operation === "DELETE") updates.imageAIConfirmed = false;
+    const eligible = operation === "METADATA" ? item[prefix + "Status"] !== "SKIPPED" : approved;
+    updates[prefix + "Status"] = operation === "DELETE" || eligible ? "PENDING" : "SKIPPED";
     updates[`${prefix}LastErrorCode`] = null;
     updates[`${prefix}edAt`] = null;
     updates[`${prefix}LastAttemptAt`] = null;
@@ -68,7 +75,7 @@ async function syncVector(item, kind, operation, checkLease) {
     return kind === "text" ? indexItemText(item, checkLease) : indexItemImage(item, checkLease);
   }
 
-  const collection = await (kind === "text" ? getExistingTextCollection : getImageCollection)(chromaDeadline());
+  const collection = await (kind === "text" ? getExistingTextCollection : getImageCollection)(vectorDeadline());
   const ids = [String(item._id)];
   if (operation === "DELETE") {
     await checkLease();
@@ -92,10 +99,16 @@ function noActiveIndexLease() {
 async function runIndex(item, kind, { repairMissing = false } = {}) {
   const prefix = `${kind}Index`;
   const status = item[`${prefix}Status`];
-  // Persist insert-only intent through an interrupted write or a lost Chroma
+  // Persist insert-only intent through an interrupted write or a lost provider
   // acknowledgement so retry:item-indexing can finish without overwriting.
   const repairOperation = kind === "text" ? "INSERT_MISSING" : "EMBED";
   const operation = repairMissing ? repairOperation : item[`${prefix}Operation`] || "EMBED";
+  // Keep intentional skips out of leases, retry budgets and missing-only backfills.
+  // An obsolete image still needs cleanup even when AI processing is disabled.
+  const needsAI = operation === "EMBED" || operation === "INSERT_MISSING";
+  if ((needsAI && (!allowGemini() || !canEmbed(item, kind))) || (operation !== "DELETE" && status === "SKIPPED")) {
+    return { status, skipped: true };
+  }
   const previous = item[`${prefix}Attempts`] || 0;
   const revision = item[`${prefix}Revision`] ?? null;
   if (kind === "image" && !item.imageUrl && operation !== "DELETE") {

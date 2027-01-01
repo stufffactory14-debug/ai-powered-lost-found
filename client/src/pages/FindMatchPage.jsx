@@ -56,6 +56,7 @@ function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearc
   const fileInputRef = useRef(null);
   const current = useRef(null);
   useEffect(() => () => current.current?.abort(), []);
+  const [aiConfirmed, setAIConfirmed] = useState(false);
   const [image, setImage] = useState(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [items, setItems] = useState([]);
@@ -72,6 +73,7 @@ function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearc
   }, [previewUrl]);
 
   function handleImageChange(event) {
+    setAIConfirmed(false);
     const selectedImage = event.target.files?.[0] || null;
     current.current?.abort();
     setIsLoading(false);
@@ -104,6 +106,7 @@ function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearc
   }
 
   function removeImage() {
+    setAIConfirmed(false);
     current.current?.abort();
     setIsLoading(false);
     setImage(null);
@@ -117,7 +120,7 @@ function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearc
 
   async function runImageSearch(scope = location) {
     const requestScope = locationKey(scope);
-    if (!image || (isLoading && resultScope === requestScope)) {
+    if (!aiConfirmed || !image || (isLoading && resultScope === requestScope)) {
       if (!image) setError("Select a JPEG or PNG image before finding matches.");
       return;
     }
@@ -132,6 +135,7 @@ function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearc
     setIsLoading(true);
     const formData = new FormData();
     formData.append("image", image);
+    formData.append("aiConfirmed", "true");
 
     try {
       const response = await api.post("/items/search/image", formData, {
@@ -143,7 +147,7 @@ function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearc
     } catch (requestError) {
       if (!request.signal.aborted) {
         setItems([]);
-        setError(requestError.response?.status === 503 || !requestError.response
+        setError(!requestError.response
           ? "Photo matching is temporarily unavailable. Your photo is still selected. Try again in a moment."
           : requestError.response.data?.message || "Could not search this photo. Please try again.");
       }
@@ -195,10 +199,14 @@ function FindMatchPage({ ItemCard = MatchCard, location = ALL_LOCATIONS, onSearc
             </div>
           )}
 
+          {image && <label className="mt-4 flex items-start gap-2 text-sm text-slate-600">
+            <input className="mt-1" type="checkbox" checked={aiConfirmed} disabled={isLoading} onChange={(event) => setAIConfirmed(event.target.checked)} />
+            Send this object photo to Gemini. I confirm there are no people, IDs, screens with personal information or other private details.
+          </label>}
           <AnimatePresence initial={false} mode="popLayout">{visibleScope && error && <motion.p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700" role="alert" {...feedbackMotion}>
             {error} {onTextSearch && <button type="button" className="font-semibold underline" onClick={onTextSearch}>Search by description</button>}
           </motion.p>}</AnimatePresence>
-          <button className="btn-primary mt-4 w-full sm:w-auto" disabled={(visibleScope && isLoading) || !image} type="submit">
+          <button className="btn-primary mt-4 w-full sm:w-auto" disabled={(visibleScope && isLoading) || !image || !aiConfirmed} type="submit">
             {visibleScope && isLoading ? "Finding matches..." : "Find matches"}
           </button>
         </form>

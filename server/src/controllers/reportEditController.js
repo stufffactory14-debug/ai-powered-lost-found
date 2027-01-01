@@ -9,7 +9,7 @@ const { saveWithCleanup, discardFailedUpload } = require("../services/reportClea
 const { indexItem, noActiveIndexLease, planEditIndexes } = require("../services/itemIndexingService");
 
 const allowed = new Set([
-  "revision", "title", "description", "category", "stateId", "city", "area", "verificationQuestion", "removeImage",
+  "aiConfirmed", "revision", "title", "description", "category", "stateId", "city", "area", "verificationQuestion", "removeImage",
 ]);
 const conflict = "The report changed or is being indexed. Refresh My Items before editing again.";
 
@@ -78,7 +78,7 @@ async function editReport(req, res) {
       Object.assign(edit.changes, upload);
     }
 
-    const { updates, kinds } = planEditIndexes(item, edit.changes);
+    const { updates, kinds } = planEditIndexes(item, edit.changes, req.body.aiConfirmed);
     const update = { $set: { ...edit.changes, ...updates }, $inc: { editRevision: 1 } };
     if (edit.changes.imageUrl === null) {
       delete update.$set.imageUrl;
@@ -104,8 +104,11 @@ async function editReport(req, res) {
 
     let recovery = false;
     try {
+      // The confirmation fields are private, so restore the values from this atomic edit.
+      if ("textAIConfirmed" in updates) saved.textAIConfirmed = updates.textAIConfirmed;
+      if ("imageAIConfirmed" in updates) saved.imageAIConfirmed = updates.imageAIConfirmed;
       const result = await indexItem(saved, { kinds });
-      recovery = Object.values(result).some(({ status }) => ["FAILED", "PENDING"].includes(status));
+      recovery = kinds.some((kind) => ["FAILED", "PENDING"].includes(result[kind].status));
     } catch {
       recovery = true;
     }

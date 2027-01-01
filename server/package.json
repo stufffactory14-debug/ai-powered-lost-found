@@ -6,6 +6,11 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
+    "dev:atlas": "node --watch src/server.js --atlas",
+    "vectors:check": "node scripts/migrate-vectors.js --check",
+    "vectors:migrate": "node scripts/migrate-vectors.js",
+    "test:deployment": "node --test scripts/test-deployment.js",
+    "test:vector-store": "node --test scripts/test-vector-store.js",
     "chroma": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-chroma.ps1",
     "test:gemini": "node scripts/test-gemini.js",
     "test:chroma": "node scripts/test-chroma.js",

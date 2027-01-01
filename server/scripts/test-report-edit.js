@@ -1,3 +1,6 @@
+// This suite exercises Chroma through mocked collections.
+process.env.VECTOR_STORE_PROVIDER = "chroma";
+
 const assert = require("node:assert/strict");
 const { before, beforeEach, after, test } = require("node:test");
 const { once } = require("node:events");

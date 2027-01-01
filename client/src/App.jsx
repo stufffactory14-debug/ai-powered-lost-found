@@ -16,6 +16,7 @@ import ItemDetailsPage from "./pages/ItemDetailsPage";
 import MyItemsPage from "./pages/MyItemsPage";
 import ClaimsPage from "./pages/ClaimsPage";
 import MyClaimsPage from "./pages/MyClaimsPage";
+import ServerStatus from "./components/ServerStatus";
 
 function Navigation() {
   const { isAuthenticated, logout } = useAuth();
@@ -60,6 +61,7 @@ function PostItemRoute() {
 function App() {
   return (
     <BrowserRouter>
+      {import.meta.env.PROD && <ServerStatus />}
       <Navigation />
       <Routes>
         <Route path="/" element={<LandingPage />} />

@@ -45,7 +45,7 @@ async function main([command, ...args]) {
 
 if (require.main === module) {
   main(process.argv.slice(2)).finally(() => mongoose.disconnect()).catch(() => {
-    console.error("Index check stopped. Check MongoDB, existing Chroma collections and provider configuration. Rerun the diagnostic before retrying.");
+    console.error("Index check stopped. Check MongoDB, vector collections and provider configuration. Rerun the diagnostic before retrying.");
     process.exitCode = 1;
   });
 }

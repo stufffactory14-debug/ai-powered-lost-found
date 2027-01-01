@@ -22,14 +22,15 @@ function SearchPage() {
   const [hasSearched, setHasSearched] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
-  const [degraded, setDegraded] = useState(false);
+  const [lexical, setLexical] = useState(false);
+  const [aiConfirmed, setAIConfirmed] = useState(false);
   const current = useRef(null);
   useEffect(() => () => current.current?.abort(), []);
 
   function changeSearchScope(value) {
     if (locationKey(value) === locationKey(location)) return;
     current.current?.abort();
-    setDegraded(false);
+    setLexical(false);
     setLocation(value);
     setItems([]);
     setHasSearched(false);
@@ -47,7 +48,7 @@ function SearchPage() {
     if (!trimmedQuery || isLoading) return;
     const request = new AbortController();
     current.current = request;
-    setDegraded(false);
+    setLexical(false);
     setQuery(trimmedQuery);
     setError("");
     setItems([]);
@@ -55,13 +56,13 @@ function SearchPage() {
     setIsLoading(true);
     try {
       const response = await api.get("/items/search", {
-        params: { q: trimmedQuery, limit: SEARCH_LIMIT, ...locationParams(scope) },
+        params: { q: trimmedQuery, aiConfirmed, limit: SEARCH_LIMIT, ...locationParams(scope) },
         signal: request.signal, timeout: 75000,
       });
       const responseItems = response?.data?.items;
       if (!Array.isArray(responseItems)) throw new Error("Unexpected search response");
       if (!request.signal.aborted) {
-        setDegraded(response.data.degraded === true);
+        setLexical(response.data.searchMode === "lexical" || response.data.degraded === true);
         setItems(responseItems);
       }
     } catch (requestError) {
@@ -110,7 +111,7 @@ function SearchPage() {
     <main className="page-frame">
       <header className="mb-5 flex items-start gap-3 sm:mb-7 sm:gap-4">
         <span className="icon-tile mt-0.5 size-10 sm:size-12"><Icon name="scan" size={23} /></span>
-        <div><h1 className="page-title">AI Search</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">Find possible matches across active reports using a description or a photo.</p></div>
+        <div><h1 className="page-title">AI Search</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">Search active reports by description or compare their photos.</p></div>
       </header>
       <BrowsingLocation onChange={changeLocation} value={location} />
       <section aria-label="Item search" className="search-shell surface">
@@ -151,12 +152,16 @@ function SearchPage() {
               <label className="relative block min-w-0">
                 <span className="sr-only">Item description</span>
                 <Icon className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-500" name="search" size={18} />
-                <input className="field pl-10" id="search-query" onChange={(event) => setQuery(event.target.value)} placeholder="e.g. black wallet near library" type="search" value={query} />
+                <input className="field pl-10" id="search-query" onChange={(event) => { setQuery(event.target.value); setAIConfirmed(false); }} placeholder="e.g. black wallet near library" type="search" value={query} />
               </label>
               <motion.button className="btn-primary min-h-11" disabled={isLoading || !query.trim()} type="submit" whileTap={reduced ? undefined : { scale: .97 }}>
                 {isLoading ? "Searching…" : "Search items"}<Icon name="arrow" size={16} />
               </motion.button>
             </form>
+            <label className="mt-3 flex items-start gap-2 text-sm text-slate-600">
+              <input className="mt-1" type="checkbox" checked={aiConfirmed} onChange={(event) => setAIConfirmed(event.target.checked)} />
+              Use Gemini for this search. I confirm the description contains only non-sensitive item details. Leave unchecked for keyword search.
+            </label>
             <div className="mt-4 flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-xs font-semibold text-slate-600">Try an example</span>
               {SUGGESTIONS.map((suggestion) => <button className="rounded-md border border-slate-200 bg-workspace px-2.5 py-1.5 text-xs text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800 disabled:opacity-50" disabled={isLoading} key={suggestion} onClick={() => runSearch(suggestion)} type="button">{suggestion}</button>)}
@@ -172,8 +177,8 @@ function SearchPage() {
       </section>
 
       <div hidden={activeTab !== "text"}>
-        {degraded && <p role="status" className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
-          AI search is temporarily unavailable. Using basic text search with spelling support for now.
+        {lexical && <p role="status" className="mt-4 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+          Using keyword search with spelling support. AI processing was skipped or unavailable.
         </p>}
         <AnimatePresence initial={false} mode="popLayout">
           {error && (
@@ -181,14 +186,14 @@ function SearchPage() {
               <p className="font-semibold">Search could not be completed</p><p className="mt-1 text-sm">{error}</p><button className="mt-2 text-sm font-semibold underline" onClick={() => runSearch(query)} type="button">Try again</button>
             </motion.div>
           )}
-          {isLoading && <motion.div className="pointer-events-none" key="loading" {...panelMotion}><SearchProgress>Finding semantically related reports…</SearchProgress></motion.div>}
+          {isLoading && <motion.div className="pointer-events-none" key="loading" {...panelMotion}><SearchProgress>Searching reports…</SearchProgress></motion.div>}
           {!isLoading && hasSearched && !error && items.length === 0 && (
             <motion.div className="surface pointer-events-none mt-4 grid justify-items-center p-7 text-center sm:p-10" key="empty" {...panelMotion}>
-              <span className="icon-tile"><Icon name="search" /></span><h2 className="mt-3 text-lg font-semibold">{degraded ? "No basic text matches" : "No possible matches found"}</h2><p className="mt-1 text-sm text-slate-600">{degraded ? "Try fewer keywords or retry AI search later." : "Try adding more identifying details to your description."}</p>
+              <span className="icon-tile"><Icon name="search" /></span><h2 className="mt-3 text-lg font-semibold">{lexical ? "No basic text matches" : "No possible matches found"}</h2><p className="mt-1 text-sm text-slate-600">{lexical ? "Try fewer keywords or browse by location." : "Try adding more identifying details to your description."}</p>
             </motion.div>
           )}
           {!isLoading && items.length > 0 && (
-            <motion.section aria-label="Semantic search results" className="mt-6" key="results" {...panelMotion}>
+            <motion.section aria-label="Search results" className="mt-6" key="results" {...panelMotion}>
               <h2 className="mb-3 text-xl font-bold tracking-tight">Possible matches <span className="ml-1 text-sm font-medium text-slate-500">({items.length})</span></h2>
               <div className="result-list grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {items.map((item, index) => <ItemCard item={item} index={index} key={item?._id || `search-result-${index}`} />)}

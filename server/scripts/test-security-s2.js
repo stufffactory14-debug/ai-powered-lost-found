@@ -91,7 +91,8 @@ const account = {
 
 test("configuration rejects unsafe production settings and ambiguous expiry", () => {
   const config = {
-    NODE_ENV: "production", JWT_SECRET: process.env.JWT_SECRET, JWT_EXPIRES_IN: "7d",
+    NODE_ENV: "production", VECTOR_STORE_PROVIDER: "chroma",
+    JWT_SECRET: process.env.JWT_SECRET, JWT_EXPIRES_IN: "7d",
     CORS_ORIGINS: "https://frontend.example.test", MONGODB_URI: "mongodb://db.invalid/fixture",
     CLOUDINARY_CLOUD_NAME: "fixture", CLOUDINARY_API_KEY: "fixture", CLOUDINARY_API_SECRET: "fixture",
     GEMINI_API_KEY: "fixture", CHROMA_URL: "http://127.0.0.1:8000", CHROMA_TEXT_COLLECTION: "fixture",
@@ -103,7 +104,7 @@ test("configuration rejects unsafe production settings and ambiguous expiry", ()
     ["JWT_EXPIRES_IN", "3600"], ["JWT_EXPIRES_IN", "0d"], ["JWT_EXPIRES_IN", "31d"],
     ["CORS_ORIGINS", ""], ["CORS_ORIGINS", "*"], ["CORS_ORIGINS", "http://frontend.example.test"],
     ["CORS_ORIGINS", "https://example.test/path"], ["PORT", "65536"], ["MONGODB_URI", ""],
-    ["IMAGE_SEARCH_MAX_LIMIT", "10000"], ["CHROMA_URL", "file:///tmp"], ["GEMINI_API_KEY", ""],
+    ["IMAGE_SEARCH_MAX_LIMIT", "10000"], ["CHROMA_URL", "file:///tmp"], ["CLOUDINARY_API_SECRET", ""],
   ]) assert.throws(() => validateEnvironment({ ...config, [name]: value }), { configKey: name });
 });
 

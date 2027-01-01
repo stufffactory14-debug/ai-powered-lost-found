@@ -1,4 +1,6 @@
 require("dotenv").config({ quiet: true });
+if (process.argv.includes("--chroma")) process.env.VECTOR_STORE_PROVIDER = "chroma";
+else if (process.argv.includes("--atlas")) process.env.VECTOR_STORE_PROVIDER = "atlas";
 
 const connectDatabase = require("./config/db");
 const mongoose = require("mongoose");
@@ -43,7 +45,7 @@ async function startServer() {
     await connectDatabase();
     if (stopping) return;
     const port = Number(process.env.PORT) || 5000;
-    server = app.listen(port, () => console.log(`Server is running on port ${port}`));
+    server = app.listen(port, process.env.NODE_ENV === "production" ? "0.0.0.0" : undefined, () => console.log(`Server is running on port ${port}`));
     server.headersTimeout = 15000;
     server.requestTimeout = 60000;
     server.on("error", () => {

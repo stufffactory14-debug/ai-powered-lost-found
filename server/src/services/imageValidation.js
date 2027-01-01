@@ -15,7 +15,7 @@ async function validImage(buffer, mimeType) {
 
   try {
     // Force decoding instead of trusting headers alone. Discard the tiny
-    // output and retain the original bytes for Cloudinary and Gemini.
+    // output. Gemini receives a separate metadata-stripped copy.
     await sharp(buffer, { failOn: "warning", limitInputPixels: MAX_PIXELS })
       .resize(1, 1, { fit: "fill" }).raw().toBuffer();
     return true;

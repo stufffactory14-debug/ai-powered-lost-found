@@ -2,16 +2,18 @@ const {
   EMBEDDING_DIMENSION,
   generateEmbedding,
 } = require("../config/gemini");
-const { getTextCollection, getExistingTextCollection } = require("../config/chroma");
+const { getTextCollection, getExistingTextCollection } = require("../config/vectorStore");
 const { vectorMetadata } = require("./itemLocationService");
-const { chromaDeadline } = require("./providerDeadline");
+const { vectorDeadline } = require("./providerDeadline");
+
+const { eligibleText } = require("../config/aiPolicy");
 
 function buildItemText({ title, description }) {
   return `Title: ${title}\nDescription: ${description}`.trim();
 }
 
 async function hasCurrentTextVector(itemId, revision) {
-  const collection = await getExistingTextCollection(chromaDeadline());
+  const collection = await getExistingTextCollection(vectorDeadline());
   const result = await collection.get({ ids: [itemId], include: ["embeddings", "metadatas"] });
   if (!Array.isArray(result.ids)) throw new Error("Invalid text lookup.");
   if (!result.ids.length) return false;
@@ -24,6 +26,7 @@ async function hasCurrentTextVector(itemId, revision) {
 }
 
 async function indexItemText(item, checkLease, missingOnly = false) {
+  if (!eligibleText(item.title, item.description)) throw new Error("Report is ineligible for AI processing.");
   const document = buildItemText(item);
   const itemId = item._id.toString();
   if (missingOnly) {
@@ -37,7 +40,7 @@ async function indexItemText(item, checkLease, missingOnly = false) {
     throw new Error(`Item embedding must contain exactly ${EMBEDDING_DIMENSION} values.`);
   }
 
-  const collection = await (missingOnly ? getExistingTextCollection : getTextCollection)(chromaDeadline());
+  const collection = await (missingOnly ? getExistingTextCollection : getTextCollection)(vectorDeadline());
 
   await checkLease?.();
   const record = {
@@ -46,7 +49,7 @@ async function indexItemText(item, checkLease, missingOnly = false) {
     documents: [document],
     metadatas: [vectorMetadata(item, "text")],
   };
-  // Chroma add is insert-only. Normal report edits still require upsert.
+  // Collection add is insert-only. Normal report edits still require upsert.
   if (missingOnly) {
     await collection.add(record);
     if (!await hasCurrentTextVector(itemId, item.textIndexRevision)) throw new Error("Unconfirmed insertion.");
@@ -54,7 +57,7 @@ async function indexItemText(item, checkLease, missingOnly = false) {
     await collection.upsert(record);
   }
 
-  return { itemId, collection: process.env.CHROMA_TEXT_COLLECTION };
+  return { itemId, collection: collection.name || process.env.CHROMA_TEXT_COLLECTION };
 }
 
 module.exports = { buildItemText, indexItemText };

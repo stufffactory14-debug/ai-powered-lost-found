@@ -4,7 +4,7 @@ import useAuth from "../context/useAuth";
 
 const steps = [
   ["File a report", "Describe what you lost or found. Add a location and a photo if you have one."],
-  ["Compare possible matches", "Search in your own words or start with a photo. Open a promising report to check the details."],
+  ["Compare possible matches", "Search by description and compare report photos. Open a promising report to check the details."],
   ["Arrange the return", "Verify the claim, choose whether to share contact details, and confirm receipt after handover."],
 ];
 
@@ -65,7 +65,7 @@ export default function LandingPage() {
         <div className="hero-copy">
           <p className="product-label">Lost &amp; Found</p>
           <h1>Missing things.<br /><em>Found again.</em></h1>
-          <p className="hero-description">Report a loss, share a discovery, or search by description and photo. Follow a possible match all the way to a verified return.</p>
+          <p className="hero-description">Report a loss, share a discovery, or search reports and compare photos. Follow a possible match all the way to a verified return.</p>
           <div className="flex flex-wrap gap-3">
             <Link className="btn-primary" to={isAuthenticated ? "/dashboard" : "/signup"}>{isAuthenticated ? "Open workspace" : "Get started"} <span aria-hidden="true">↗</span></Link>
             <Link className="btn-secondary" to="/browse">Browse reports</Link>

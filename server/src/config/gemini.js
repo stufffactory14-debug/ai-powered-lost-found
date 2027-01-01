@@ -1,3 +1,5 @@
+const { allowGemini } = require("./aiPolicy");
+const sharp = require("sharp");
 const { GoogleGenAI } = require("@google/genai");
 const { setTimeout: delay } = require("node:timers/promises");
 
@@ -6,6 +8,7 @@ const EMBEDDING_DIMENSION = 3072;
 const DEFAULT_TEXT_GENERATION_MODEL = "gemini-3.8-flash";
 
 function getGeminiClient() {
+  if (!allowGemini()) throw new Error("Gemini processing is disabled.");
   const apiKey = process.env.GEMINI_API_KEY;
 
   if (!apiKey) {
@@ -88,12 +91,16 @@ async function generateImageEmbedding(imageBuffer, mimeType, signal) {
     throw new Error("Image MIME type is required.");
   }
 
+  // Re-encode only the AI copy. Sharp strips EXIF, GPS, comments and profiles.
+  const pixels = await sharp(imageBuffer, { failOn: "warning", limitInputPixels: 25_000_000 })
+    .autoOrient().resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true })
+    .toBuffer();
   const response = await request("embedContent", {
     model: EMBEDDING_MODEL,
     contents: [{
       inlineData: {
         mimeType,
-        data: imageBuffer.toString("base64"),
+        data: pixels.toString("base64"),
       },
     }],
     config: {

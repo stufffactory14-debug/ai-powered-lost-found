@@ -1,8 +1,8 @@
 const mongoose = require("mongoose");
 const Item = require("../models/Item");
 const ReportCleanup = require("../models/ReportCleanup");
-const { getExistingTextCollection, getExistingImageCollection } = require("../config/chroma");
-const { chromaDeadline } = require("./providerDeadline");
+const { getExistingTextCollection, getExistingImageCollection } = require("../config/vectorStore");
+const { vectorDeadline } = require("./providerDeadline");
 const { discardUnusedImage } = require("./reportImageService");
 
 function photoTask({ imageUrl, imagePublicId }) {
@@ -17,7 +17,7 @@ async function processCleanup(task) {
       if (await Item.exists({ _id: task.itemId })) throw new Error("Report still present.");
       const getCollection = task.kind === "text" ? getExistingTextCollection : getExistingImageCollection;
       try {
-        const collection = await getCollection(chromaDeadline());
+        const collection = await getCollection(vectorDeadline());
         await collection.delete({ ids: [String(task.itemId)] });
       } catch (error) {
         if (error.name !== "ChromaNotFoundError") throw error;
