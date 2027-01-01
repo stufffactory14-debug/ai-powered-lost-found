@@ -1,14 +1,25 @@
 import { useEffect, useState } from "react";
 import AuthContext from "./authContext";
-import { getStoredAuth, removeStoredAuth, saveStoredAuth } from "../utils/authStorage";
+import { AUTH_STORAGE_KEY, getStoredAuth, removeStoredAuth, saveStoredAuth } from "../utils/authStorage";
 
 export function AuthProvider({ children }) {
   const [auth, setAuth] = useState(getStoredAuth);
 
   useEffect(() => {
-    const clearExpiredSession = () => setAuth({ token: null, user: null });
-    window.addEventListener("auth:expired", clearExpiredSession);
-    return () => window.removeEventListener("auth:expired", clearExpiredSession);
+    // Events can arrive after a newer login. Always read the current session.
+    const syncSession = () => setAuth(getStoredAuth());
+    function onStorage(event) {
+      if (event.storageArea === localStorage && (event.key === AUTH_STORAGE_KEY || event.key === null)) {
+        syncSession();
+      }
+    }
+
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("auth:expired", syncSession);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("auth:expired", syncSession);
+    };
   }, []);
 
   function signIn(token, user) {

@@ -1,4 +1,4 @@
-const AUTH_STORAGE_KEY = "lost-and-found-auth";
+export const AUTH_STORAGE_KEY = "lost-and-found-auth";
 
 export function getStoredAuth() {
   try {

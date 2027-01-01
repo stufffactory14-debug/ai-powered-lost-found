@@ -7,6 +7,9 @@ const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
+  // A rejected login is not evidence that the stored session has expired.
+  if (config.url === "/auth/login" || config.url === "/auth/signup") return config;
+
   const { token } = getStoredAuth();
 
   if (token) {
